@@ -1,0 +1,31 @@
+[workspace]
+resolver = "2"
+members = ["core", "pc"]
+default-members = ["core", "pc"]
+
+[workspace.package]
+version = "2.1.0"
+edition = "2021"
+publish = false
+
+[workspace.dependencies]
+anyhow = "1"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2"] }
+slint-build = "1.19"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "time", "sync", "macros"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+tokio-tungstenite = { version = "0.26", default-features = false, features = ["handshake"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Las pruebas y compilaciones de desarrollo comprimen imagen: sin esto van muy lentas.
+[profile.dev.package."*"]
+opt-level = 2

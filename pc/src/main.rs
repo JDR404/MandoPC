@@ -1,0 +1,349 @@
+//! Aplicacion de PC: ventana de estado e icono junto al reloj.
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::cell::RefCell;
+use std::net::Ipv4Addr;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use anyhow::Result;
+use mandopc::capture::WindowsScreens;
+use mandopc::input::WindowsInput;
+use mandopc::security::{data_dir, CODE_TTL};
+use mandopc::server::{local_address, Server};
+use mandopc_core::proto::{DISCOVERY_PORT, PORT};
+use slint::winit_030::winit::platform::windows::{CornerPreference, WindowExtWindows};
+use slint::winit_030::WinitWindowAccessor;
+use slint::{
+    CloseRequestResponse, ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel,
+};
+use tray_icon::menu::{Menu, MenuEvent, MenuItem};
+use tray_icon::{Icon, MouseButton, TrayIconBuilder, TrayIconEvent};
+use windows::core::{w, HSTRING};
+use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+use windows::Win32::UI::WindowsAndMessaging::{
+    FindWindowW, MessageBoxW, SetForegroundWindow, ShowWindow, MB_ICONERROR, MB_ICONINFORMATION,
+    MESSAGEBOX_STYLE, SW_RESTORE,
+};
+use winreg::enums::HKEY_CURRENT_USER;
+use winreg::RegKey;
+
+slint::include_modules!();
+
+const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+
+fn message(text: &str, style: MESSAGEBOX_STYLE) {
+    unsafe { MessageBoxW(None, &HSTRING::from(text), w!("MandoPC"), style) };
+}
+
+fn startup_enabled() -> bool {
+    RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(RUN_KEY)
+        .and_then(|key| key.get_value::<String, _>("MandoPC"))
+        .is_ok()
+}
+
+fn set_startup(enabled: bool) -> Result<()> {
+    let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(RUN_KEY)?;
+    if enabled {
+        let program = std::env::current_exe()?;
+        key.set_value("MandoPC", &format!("\"{}\" --background", program.display()))?;
+    } else if startup_enabled() {
+        key.delete_value("MandoPC")?;
+    }
+    Ok(())
+}
+
+/// Monitor verde con un triangulo, dibujado en memoria para no cargar archivos.
+fn tray_image() -> Result<Icon> {
+    const SIZE: i32 = 32;
+    let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let screen = (3..29).contains(&x) && (5..23).contains(&y);
+            let inside = (5..27).contains(&x) && (7..21).contains(&y);
+            let play = (13..21).contains(&x) && (y - 14).abs() <= (20 - x) / 2;
+            let foot = (11..21).contains(&x) && (25..28).contains(&y);
+            let color: [u8; 4] = if play {
+                [238, 241, 244, 255]
+            } else if (screen && !inside) || foot {
+                [61, 220, 151, 255]
+            } else if inside {
+                [17, 20, 24, 255]
+            } else {
+                [0, 0, 0, 0]
+            };
+            rgba.extend_from_slice(&color);
+        }
+    }
+    Ok(Icon::from_rgba(rgba, SIZE as u32, SIZE as u32)?)
+}
+
+fn show(app: &AppWindow) {
+    if app.show().is_ok() {
+        app.window().set_minimized(false);
+        // La ventana nativa existe desde que se muestra: Windows 11 le redondea las esquinas.
+        let weak = app.as_weak();
+        Timer::single_shot(Duration::from_millis(1), move || {
+            if let Some(app) = weak.upgrade() {
+                app.window().with_winit_window(|window| {
+                    window.set_corner_preference(CornerPreference::Round);
+                });
+            }
+        });
+    }
+}
+
+fn paired_when(added: u64, now: u64) -> String {
+    match now.saturating_sub(added) / 86_400 {
+        0 => "Vinculado hoy".to_string(),
+        1 => "Vinculado ayer".to_string(),
+        days => format!("Vinculado hace {days} días"),
+    }
+}
+
+/// Lleva a la ventana el estado actual del servidor. `error` es el fallo al abrir el puerto.
+fn refresh(app: &AppWindow, server: &Server, error: Option<&str>, shown: &RefCell<Vec<(String, bool)>>) {
+    let address = local_address();
+    let (detail, advice) = match (error, address) {
+        (Some(error), _) => (error.to_string(), "Revisa la red y vuelve a abrir MandoPC."),
+        (None, None) => (
+            "Este PC no tiene conexión de red.".to_string(),
+            "Revisa la red: MandoPC estará listo en cuanto vuelva.",
+        ),
+        (None, Some(_)) => (String::new(), ""),
+    };
+    app.set_failed(!detail.is_empty());
+    app.set_error_detail(detail.into());
+    app.set_error_advice(advice.into());
+    app.set_address(address.map(|a| a.to_string()).unwrap_or_default().into());
+    app.set_port(server.port().into());
+
+    match server.pairing.current() {
+        Some((code, left)) => {
+            let chars: Vec<SharedString> = code.chars().map(|c| c.to_string().into()).collect();
+            // Solo se sustituye si cambia, para no reconstruir las casillas cada vez.
+            if !app.get_code_chars().iter().eq(chars.iter().cloned()) {
+                app.set_code_chars(ModelRc::new(VecModel::from(chars)));
+            }
+            let seconds = left.as_secs_f32().ceil() as u64;
+            app.set_progress(left.as_secs_f32() / CODE_TTL.as_secs_f32());
+            app.set_time_left(format!("{}:{:02}", seconds / 60, seconds % 60).into());
+            app.set_has_code(true);
+        }
+        None => app.set_has_code(false),
+    }
+
+    let connected = server.connected();
+    let devices = server.devices.list();
+    let state: Vec<(String, bool)> =
+        devices.iter().map(|d| (d.id.clone(), connected.contains(&d.id))).collect();
+    if *shown.borrow() != state {
+        *shown.borrow_mut() = state;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let rows: Vec<DeviceRow> = devices
+            .iter()
+            .map(|d| {
+                let online = connected.contains(&d.id);
+                let detail =
+                    if online { "● Conectado ahora".to_string() } else { paired_when(d.added, now) };
+                DeviceRow {
+                    id: d.id.as_str().into(),
+                    name: d.name.as_str().into(),
+                    detail: detail.into(),
+                    online,
+                }
+            })
+            .collect();
+        app.set_devices(ModelRc::new(VecModel::from(rows)));
+    }
+}
+
+/// MANDOPC_LOCAL=1 (pruebas): solo acepta conexiones desde este equipo.
+fn local_only() -> bool {
+    std::env::var_os("MANDOPC_LOCAL").is_some()
+}
+
+fn run() -> Result<()> {
+    let background = std::env::args().any(|a| a == "--background");
+    // Sin esto, con escalado de pantalla las coordenadas no cuadran.
+    let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+
+    let name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "PC".into());
+    let server = Server::new(&data_dir()?, name, Arc::new(WindowsInput), Arc::new(WindowsScreens))?;
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
+    let host = if local_only() { Ipv4Addr::LOCALHOST } else { Ipv4Addr::UNSPECIFIED };
+    let started = runtime.block_on(server.start(host, PORT, DISCOVERY_PORT));
+
+    let app = AppWindow::new()?;
+    let failure: Rc<Option<String>> = Rc::new(started.as_ref().err().map(|error| format!("{error:#}")));
+    app.set_pc_name(server.name.as_str().into());
+    app.set_autostart(startup_enabled());
+    app.window().on_close_requested(|| CloseRequestResponse::HideWindow);
+
+    let shown = Rc::new(RefCell::new(vec![(String::new(), false)]));
+    let first_run = server.devices.list().is_empty();
+    if first_run {
+        server.pairing.open();
+    }
+
+    // Repinta justo despues de una accion, sin esperar al temporizador.
+    let update = {
+        let (server, weak, shown, failure) = (server.clone(), app.as_weak(), shown.clone(), failure.clone());
+        move || {
+            if let Some(app) = weak.upgrade() {
+                refresh(&app, &server, failure.as_deref(), &shown);
+            }
+        }
+    };
+    app.on_new_code({
+        let (server, update) = (server.clone(), update.clone());
+        move || {
+            server.pairing.open();
+            update();
+        }
+    });
+    app.on_cancel_code({
+        let (server, update) = (server.clone(), update.clone());
+        move || {
+            server.pairing.close();
+            update();
+        }
+    });
+    app.on_remove_device({
+        let (server, update) = (server.clone(), update.clone());
+        move |id| {
+            if let Err(error) = server.revoke(&id) {
+                message(&format!("No se pudo quitar el móvil: {error:#}"), MB_ICONERROR);
+            }
+            update();
+        }
+    });
+    app.on_copy_address({
+        let weak = app.as_weak();
+        let clipboard = RefCell::new(None::<arboard::Clipboard>);
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut clipboard = clipboard.borrow_mut();
+            if clipboard.is_none() {
+                *clipboard = arboard::Clipboard::new().ok();
+            }
+            let address = app.get_address().to_string();
+            app.set_copied(clipboard.as_mut().is_some_and(|c| c.set_text(address).is_ok()));
+            let weak = app.as_weak();
+            Timer::single_shot(Duration::from_secs(2), move || {
+                if let Some(app) = weak.upgrade() {
+                    app.set_copied(false);
+                }
+            });
+        }
+    });
+    app.on_drag_window({
+        let weak = app.as_weak();
+        move || {
+            if let Some(app) = weak.upgrade() {
+                app.window().with_winit_window(|window| {
+                    // Si Windows no permite arrastrar en este momento, no pasa nada.
+                    let _ = window.drag_window();
+                });
+            }
+        }
+    });
+    app.on_minimize({
+        let weak = app.as_weak();
+        move || {
+            if let Some(app) = weak.upgrade() {
+                app.window().set_minimized(true);
+            }
+        }
+    });
+    app.on_close_window({
+        let weak = app.as_weak();
+        move || {
+            if let Some(app) = weak.upgrade() {
+                // Sigue activo junto al reloj. Si no se puede ocultar, queda a la vista.
+                let _ = app.hide();
+            }
+        }
+    });
+    app.on_autostart_changed({
+        let weak = app.as_weak();
+        move |enabled| {
+            if let Err(error) = set_startup(enabled) {
+                message(&format!("No se pudo cambiar el arranque: {error:#}"), MB_ICONERROR);
+                if let Some(app) = weak.upgrade() {
+                    app.set_autostart(startup_enabled());
+                }
+            }
+        }
+    });
+
+    let menu = Menu::new();
+    let open = MenuItem::new("Abrir MandoPC", true, None);
+    let quit = MenuItem::new("Salir", true, None);
+    menu.append_items(&[&open, &quit])?;
+    let _tray = TrayIconBuilder::new()
+        .with_icon(tray_image()?)
+        .with_tooltip("MandoPC")
+        .with_menu(Box::new(menu))
+        .with_menu_on_left_click(false)
+        .build()?;
+
+    update();
+    let timer = Timer::default();
+    let mut ticks = 0u32;
+    timer.start(TimerMode::Repeated, Duration::from_millis(150), {
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            while let Ok(event) = MenuEvent::receiver().try_recv() {
+                if event.id == *quit.id() {
+                    let _ = slint::quit_event_loop();
+                } else if event.id == *open.id() {
+                    show(&app);
+                }
+            }
+            while let Ok(event) = TrayIconEvent::receiver().try_recv() {
+                if let TrayIconEvent::Click { button: MouseButton::Left, .. } = event {
+                    show(&app);
+                }
+            }
+            ticks = ticks.wrapping_add(1);
+            // La ventana oculta no necesita actualizarse.
+            if ticks.is_multiple_of(2) && app.window().is_visible() {
+                update();
+            }
+        }
+    });
+
+    if !background || first_run || started.is_err() {
+        show(&app);
+    }
+    slint::run_event_loop_until_quit()?;
+    Ok(())
+}
+
+fn main() {
+    // Una sola copia abierta: si ya existe, se muestra su ventana. La instancia de pruebas
+    // (MANDOPC_LOCAL) va aparte para no interferir con la instalada.
+    let name = if local_only() { w!("Local\\MandoPC-pruebas") } else { w!("Local\\MandoPC") };
+    let _mutex = unsafe { CreateMutexW(None, false, name) };
+    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        match unsafe { FindWindowW(None, w!("MandoPC")) } {
+            Ok(window) => unsafe {
+                let _ = ShowWindow(window, SW_RESTORE);
+                let _ = SetForegroundWindow(window);
+            },
+            Err(_) => message("MandoPC ya está abierto (icono junto al reloj).", MB_ICONINFORMATION),
+        }
+        return;
+    }
+    if let Err(error) = run() {
+        message(&format!("MandoPC no pudo iniciar: {error:#}"), MB_ICONERROR);
+        std::process::exit(1);
+    }
+}

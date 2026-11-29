@@ -1,0 +1,16 @@
+/target
+/dist
+/respaldo-android-rust
+/android/.gradle
+/android/.kotlin
+/android/build
+/android/app/build
+/android/local.properties
+
+# Claves y certificados: nunca en el repositorio.
+*.der
+*.pem
+*.key
+*.keystore
+*.jks
+devices.json

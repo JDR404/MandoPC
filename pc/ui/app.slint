@@ -1,0 +1,551 @@
+// Ventana de MandoPC (760x540), segun el artboard "PC" del lienzo de diseño.
+import { ScrollView, Palette } from "std-widgets.slint";
+
+export struct DeviceRow {
+    id: string,
+    name: string,
+    detail: string,
+    online: bool,
+}
+
+global Theme {
+    out property <color> background: #111418;
+    out property <color> panel: #1b2027;
+    out property <color> key: #2a323c;
+    out property <color> track: #46525f;
+    out property <color> text: #eef1f4;
+    out property <color> muted: #8d98a5;
+    out property <color> accent: #3ddc97;
+    out property <color> danger: #ff6b6b;
+}
+
+component Label inherits Text {
+    color: Theme.text;
+    font-size: 14px;
+    vertical-alignment: center;
+}
+
+component Bold inherits Label {
+    font-weight: 700;
+}
+
+// Boton con raton y teclado (Tab, Enter y espacio).
+component Action inherits Rectangle {
+    in property <string> text;
+    in property <color> fill: Theme.key;
+    in property <color> ink: Theme.text;
+    in property <length> size: 13px;
+    callback clicked;
+    height: 36px;
+    min-width: label.preferred-width + 28px;
+    border-radius: 10px;
+    background: touch.pressed ? root.fill.brighter(0.35) : touch.has-hover ? root.fill.brighter(0.18) : root.fill;
+    border-width: focus.has-focus ? 2px : 0px;
+    border-color: Theme.text;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    focus := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+    label := Bold {
+        text: root.text;
+        color: root.ink;
+        font-size: root.size;
+        horizontal-alignment: center;
+    }
+}
+
+component Card inherits Rectangle {
+    background: Theme.panel;
+    border-radius: 18px;
+}
+
+component Step inherits HorizontalLayout {
+    in property <int> number;
+    in property <string> text;
+    spacing: 12px;
+    height: 28px;
+    Rectangle {
+        width: 28px;
+        border-radius: 14px;
+        background: Theme.key;
+        Bold { text: root.number; color: Theme.accent; width: parent.width; horizontal-alignment: center; }
+    }
+    Label { text: root.text; horizontal-stretch: 1; overflow: elide; }
+}
+
+component TitleButton inherits Rectangle {
+    in property <string> text;
+    in property <string> description;
+    in property <color> hover: Theme.key;
+    in property <length> size: 12px;
+    callback clicked;
+    width: 44px;
+    background: touch.has-hover ? root.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.description;
+    accessible-action-default => { root.clicked(); }
+    touch := TouchArea { clicked => { root.clicked(); } }
+    Label {
+        text: root.text;
+        color: touch.has-hover ? Theme.text : Theme.muted;
+        font-size: root.size;
+        width: parent.width;
+        horizontal-alignment: center;
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "MandoPC";
+    icon: @image-url("icon.svg");
+    width: 760px;
+    height: 540px;
+    no-frame: true;
+    background: Theme.background;
+
+    in property <string> pc-name;
+    in property <bool> failed;
+    in property <string> error-detail;
+    in property <string> error-advice;
+    in property <string> address;
+    in property <int> port;
+    in property <bool> copied;
+    in property <bool> has-code;
+    // Ocho caracteres, uno por casilla.
+    in property <[string]> code-chars;
+    in property <float> progress;
+    in property <string> time-left;
+    in property <[DeviceRow]> devices;
+    in-out property <bool> autostart;
+    // Movil para el que se esta pidiendo confirmacion.
+    in-out property <string> asking;
+
+    callback new-code;
+    callback cancel-code;
+    callback copy-address;
+    callback remove-device(string);
+    callback autostart-changed(bool);
+    callback drag-window;
+    callback minimize;
+    callback close-window;
+
+    property <color> status-ink: root.failed ? Theme.danger : Theme.accent;
+
+    init => { Palette.color-scheme = ColorScheme.dark; }
+
+    VerticalLayout {
+        // Barra de titulo propia.
+        Rectangle {
+            height: 36px;
+            background: Theme.panel;
+            TouchArea {
+                pointer-event(event) => {
+                    if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                        root.drag-window();
+                    }
+                }
+            }
+            HorizontalLayout {
+                padding-left: 12px;
+                spacing: 8px;
+                Image {
+                    source: @image-url("monitor.svg");
+                    colorize: Theme.accent;
+                    width: 16px;
+                    height: 16px;
+                    y: 10px;
+                }
+                Label { text: "MandoPC"; font-size: 12px; horizontal-stretch: 1; }
+                TitleButton { text: "—"; description: "Minimizar"; clicked => { root.minimize(); } }
+                TitleButton {
+                    text: "×";
+                    description: "Cerrar";
+                    size: 18px;
+                    hover: #c42b1c;
+                    clicked => { root.close-window(); }
+                }
+            }
+        }
+
+        // Cabecera: este PC, su estado y su direccion.
+        HorizontalLayout {
+            padding-left: 20px;
+            padding-right: 20px;
+            padding-top: 18px;
+            padding-bottom: 14px;
+            spacing: 14px;
+            height: 84px;
+            Rectangle {
+                width: 52px;
+                height: 52px;
+                border-radius: 16px;
+                background: Theme.panel;
+                Image {
+                    source: @image-url("screen.svg");
+                    colorize: root.status-ink;
+                    width: 28px;
+                    height: 28px;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 3px;
+                Bold { text: root.pc-name; font-size: 22px; overflow: elide; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Rectangle {
+                        width: 8px;
+                        height: 8px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 4px;
+                        background: root.status-ink;
+                    }
+                    Label {
+                        text: root.failed ? "Sin conexión" : "Listo para controlar desde tu red local";
+                        color: root.status-ink;
+                        font-size: 13px;
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+            if !root.failed: Rectangle {
+                height: 52px;
+                border-radius: 14px;
+                background: Theme.panel;
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 6px;
+                    padding-top: 6px;
+                    padding-bottom: 6px;
+                    spacing: 12px;
+                    VerticalLayout {
+                        alignment: center;
+                        Label { text: "Dirección · puerto " + root.port; color: Theme.muted; font-size: 11px; }
+                        Bold { text: root.address; font-size: 15px; }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Action {
+                            text: root.copied ? "Copiado" : "Copiar";
+                            min-width: 76px;
+                            clicked => { root.copy-address(); }
+                        }
+                    }
+                }
+            }
+        }
+
+        if !root.failed: HorizontalLayout {
+            padding-left: 20px;
+            padding-right: 20px;
+            spacing: 12px;
+            vertical-stretch: 1;
+
+            Card {
+                width: 380px;
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 12px;
+                    Bold { text: "Vincular un móvil"; font-size: 16px; }
+                    if !root.has-code: VerticalLayout {
+                        vertical-stretch: 1;
+                        alignment: center;
+                        spacing: 14px;
+                        Step { number: 1; text: "Conecta el móvil a esta misma red"; }
+                        Step { number: 2; text: "Abre MandoPC y elige este PC"; }
+                        Step { number: 3; text: "Escribe el código que aparecerá aquí"; }
+                    }
+                    if !root.has-code: Action {
+                        height: 48px;
+                        border-radius: 14px;
+                        size: 15px;
+                        text: "Generar código";
+                        fill: Theme.accent;
+                        ink: Theme.background;
+                        clicked => { root.new-code(); }
+                    }
+                    if root.has-code: VerticalLayout {
+                        vertical-stretch: 1;
+                        alignment: center;
+                        spacing: 16px;
+                        Label { text: "Escríbelo en el móvil"; color: Theme.muted; horizontal-alignment: center; }
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 5px;
+                            for char[index] in root.code-chars: HorizontalLayout {
+                                padding-left: index == 4 ? 14px : 0px;
+                                Rectangle {
+                                    width: 36px;
+                                    height: 54px;
+                                    border-radius: 10px;
+                                    background: Theme.background;
+                                    Bold {
+                                        width: parent.width;
+                                        text: char;
+                                        color: Theme.accent;
+                                        font-family: "Consolas";
+                                        font-size: 28px;
+                                        horizontal-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            spacing: 8px;
+                            Rectangle {
+                                height: 6px;
+                                border-radius: 3px;
+                                background: Theme.key;
+                                clip: true;
+                                Rectangle {
+                                    x: 0px;
+                                    width: parent.width * clamp(root.progress, 0, 1);
+                                    border-radius: 3px;
+                                    background: Theme.accent;
+                                }
+                            }
+                            Label {
+                                text: "Caduca en " + root.time-left;
+                                color: Theme.muted;
+                                font-size: 13px;
+                                horizontal-alignment: center;
+                            }
+                        }
+                    }
+                    if root.has-code: HorizontalLayout {
+                        spacing: 8px;
+                        Action {
+                            height: 48px;
+                            border-radius: 14px;
+                            horizontal-stretch: 1;
+                            text: "Generar otro";
+                            clicked => { root.new-code(); }
+                        }
+                        Action {
+                            height: 48px;
+                            border-radius: 14px;
+                            horizontal-stretch: 1;
+                            text: "Cancelar";
+                            clicked => { root.cancel-code(); }
+                        }
+                    }
+                }
+            }
+
+            Card {
+                horizontal-stretch: 1;
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 10px;
+                    HorizontalLayout {
+                        height: 24px;
+                        Bold { text: "Móviles autorizados"; font-size: 16px; horizontal-stretch: 1; }
+                        Rectangle {
+                            width: max(24px, count.preferred-width + 12px);
+                            border-radius: 12px;
+                            background: Theme.key;
+                            count := Bold {
+                                width: parent.width;
+                                text: root.devices.length;
+                                font-size: 12px;
+                                horizontal-alignment: center;
+                            }
+                        }
+                    }
+                    if root.devices.length == 0: Label {
+                        vertical-stretch: 1;
+                        text: "Ninguno todavía.\nGenera un código para vincular el primero.";
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                        horizontal-alignment: center;
+                    }
+                    if root.devices.length > 0: ScrollView {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            alignment: start;
+                            spacing: 8px;
+                            for device in root.devices: Rectangle {
+                                border-radius: 14px;
+                                background: Theme.background;
+                                VerticalLayout {
+                                    padding: 12px;
+                                    spacing: 10px;
+                                    HorizontalLayout {
+                                        spacing: 12px;
+                                        Image {
+                                            source: @image-url("phone.svg");
+                                            colorize: device.online ? Theme.accent : Theme.muted;
+                                            width: 26px;
+                                            height: 26px;
+                                            y: (parent.height - self.height) / 2;
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            horizontal-stretch: 1;
+                                            Bold { text: device.name; overflow: elide; }
+                                            Label {
+                                                text: device.detail;
+                                                color: device.online ? Theme.accent : Theme.muted;
+                                                font-size: 12px;
+                                                overflow: elide;
+                                            }
+                                        }
+                                        if root.asking != device.id: VerticalLayout {
+                                            alignment: center;
+                                            Action {
+                                                text: "Quitar";
+                                                ink: Theme.danger;
+                                                clicked => { root.asking = device.id; }
+                                            }
+                                        }
+                                    }
+                                    if root.asking == device.id: Label {
+                                        text: "Tendrás que vincularlo otra vez con un código.";
+                                        color: Theme.muted;
+                                        font-size: 12px;
+                                        wrap: word-wrap;
+                                    }
+                                    if root.asking == device.id: HorizontalLayout {
+                                        spacing: 8px;
+                                        Action {
+                                            horizontal-stretch: 1;
+                                            text: "Sí, quitar";
+                                            fill: Theme.danger;
+                                            ink: Theme.background;
+                                            clicked => {
+                                                root.asking = "";
+                                                root.remove-device(device.id);
+                                            }
+                                        }
+                                        Action {
+                                            horizontal-stretch: 1;
+                                            text: "No";
+                                            clicked => { root.asking = ""; }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if root.failed: HorizontalLayout {
+            padding-left: 20px;
+            padding-right: 20px;
+            vertical-stretch: 1;
+            Card {
+                VerticalLayout {
+                    alignment: center;
+                    padding: 24px;
+                    spacing: 14px;
+                    HorizontalLayout {
+                        alignment: center;
+                        Image {
+                            source: @image-url("warning.svg");
+                            colorize: Theme.danger;
+                            width: 56px;
+                            height: 56px;
+                        }
+                    }
+                    Bold {
+                        text: "MandoPC no puede recibir conexiones";
+                        font-size: 20px;
+                        horizontal-alignment: center;
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        Label {
+                            width: 460px;
+                            text: root.error-detail + "\n" + root.error-advice;
+                            color: Theme.muted;
+                            wrap: word-wrap;
+                            horizontal-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Pie.
+        HorizontalLayout {
+            padding-left: 20px;
+            padding-right: 20px;
+            padding-top: 12px;
+            padding-bottom: 14px;
+            spacing: 16px;
+            height: 62px;
+            toggle := Rectangle {
+                width: 190px;
+                border-radius: 8px;
+                border-width: toggle-focus.has-focus ? 2px : 0px;
+                border-color: Theme.text;
+                accessible-role: switch;
+                accessible-label: "Iniciar con Windows";
+                accessible-checkable: true;
+                accessible-checked: root.autostart;
+                accessible-action-default => { self.flip(); }
+                function flip() {
+                    root.autostart = !root.autostart;
+                    root.autostart-changed(root.autostart);
+                }
+                toggle-focus := FocusScope {
+                    focus-on-click: false;
+                    key-pressed(event) => {
+                        if event.text == Key.Return || event.text == " " {
+                            toggle.flip();
+                            return accept;
+                        }
+                        reject
+                    }
+                }
+                TouchArea { clicked => { toggle.flip(); } }
+                HorizontalLayout {
+                    spacing: 10px;
+                    Rectangle {
+                        width: 44px;
+                        height: 24px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 12px;
+                        background: root.autostart ? Theme.accent : Theme.track;
+                        Rectangle {
+                            width: 18px;
+                            height: 18px;
+                            x: root.autostart ? parent.width - self.width - 3px : 3px;
+                            y: 3px;
+                            border-radius: 9px;
+                            background: root.autostart ? Theme.background : Theme.text;
+                        }
+                    }
+                    Bold { text: "Iniciar con Windows"; font-size: 13px; }
+                }
+            }
+            Label {
+                text: "Al cerrar esta ventana sigue activo junto al reloj.";
+                color: Theme.muted;
+                font-size: 12px;
+                horizontal-stretch: 1;
+                horizontal-alignment: right;
+            }
+        }
+    }
+
+    // Borde fino de la ventana sin marco.
+    Rectangle {
+        border-width: 1px;
+        border-color: Theme.key;
+        border-radius: 8px;
+        background: transparent;
+    }
+}
