@@ -1,6 +1,6 @@
 # Compila la app de PC y la deja en dist\mandopc.exe
 $ErrorActionPreference = 'Stop'
-Push-Location $PSScriptRoot
+Push-Location (Split-Path $PSScriptRoot)
 try {
     cargo build --release -p mandopc
     if ($LASTEXITCODE -ne 0) { throw 'Fallo la compilacion' }

@@ -4,6 +4,7 @@
 
 use std::cell::RefCell;
 use std::net::Ipv4Addr;
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -11,6 +12,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::Result;
 use mandopc::capture::WindowsScreens;
 use mandopc::input::WindowsInput;
+use mandopc::install::{self, State};
 use mandopc::security::{data_dir, CODE_TTL};
 use mandopc::server::{local_address, Server};
 use mandopc_core::proto::{DISCOVERY_PORT, PORT};
@@ -26,8 +28,8 @@ use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, MessageBoxW, SetForegroundWindow, ShowWindow, MB_ICONERROR, MB_ICONINFORMATION,
-    MESSAGEBOX_STYLE, SW_RESTORE,
+    FindWindowW, MessageBoxW, SetForegroundWindow, ShowWindow, IDYES, MB_ICONERROR, MB_ICONINFORMATION,
+    MB_ICONQUESTION, MB_YESNO, MESSAGEBOX_STYLE, SW_RESTORE,
 };
 use winreg::enums::HKEY_CURRENT_USER;
 use winreg::RegKey;
@@ -48,9 +50,13 @@ fn startup_enabled() -> bool {
 }
 
 fn set_startup(enabled: bool) -> Result<()> {
+    set_startup_for(enabled.then(std::env::current_exe).transpose()?.as_deref())
+}
+
+/// `None` quita el arranque con Windows.
+fn set_startup_for(program: Option<&Path>) -> Result<()> {
     let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(RUN_KEY)?;
-    if enabled {
-        let program = std::env::current_exe()?;
+    if let Some(program) = program {
         key.set_value("MandoPC", &format!("\"{}\" --background", program.display()))?;
     } else if startup_enabled() {
         key.delete_value("MandoPC")?;
@@ -160,6 +166,62 @@ fn refresh(app: &AppWindow, server: &Server, error: Option<&str>, shown: &RefCel
             })
             .collect();
         app.set_devices(ModelRc::new(VecModel::from(rows)));
+    }
+}
+
+fn ask(text: &str) -> bool {
+    let style = MB_YESNO | MB_ICONQUESTION;
+    unsafe { MessageBoxW(None, &HSTRING::from(text), w!("MandoPC"), style) == IDYES }
+}
+
+/// Al abrir una descarga ofrece instalarla o actualizar. Devuelve `true` si ya no hay que
+/// continuar porque se abrio la copia instalada.
+fn offer_install() -> Result<bool> {
+    let state = install::state()?;
+    let declined = data_dir()?.join("sin-instalar");
+    let question = match state {
+        State::Installed => return Ok(false),
+        State::NotInstalled if declined.exists() => return Ok(false),
+        State::NotInstalled => {
+            "¿Instalar MandoPC en este PC?\n\nSe copiará a Archivos de programa, se permitirá en el \
+             cortafuegos solo para tu red local y se abrirá con Windows. Windows pedirá permiso de \
+             administrador.\n\nSi eliges No, funcionará desde esta carpeta."
+        }
+        State::Outdated => "Hay otra versión de MandoPC instalada. ¿Actualizarla con esta?",
+    };
+    if !ask(question) {
+        if state == State::NotInstalled {
+            // No volver a preguntar.
+            let _ = std::fs::write(declined, b"");
+        }
+        return Ok(false);
+    }
+    // Al actualizar se respeta si el usuario habia quitado el arranque con Windows.
+    let autostart = state == State::NotInstalled || startup_enabled();
+    install::elevate(install::ADMIN_INSTALL)?;
+    let program = install::target()?;
+    // El arranque y la apertura se hacen aqui, sin permisos de administrador.
+    set_startup_for(autostart.then_some(program.as_path()))?;
+    std::process::Command::new(program).spawn()?;
+    Ok(true)
+}
+
+/// Atiende las ordenes de instalacion. `None` si hay que abrir la aplicacion.
+fn installer_command() -> Option<Result<()>> {
+    let argument = std::env::args().nth(1)?;
+    match argument.as_str() {
+        install::ADMIN_INSTALL => Some(install::install_as_admin()),
+        install::ADMIN_UNINSTALL => Some(install::uninstall_as_admin()),
+        "--desinstalar" => Some((|| {
+            if !ask("¿Desinstalar MandoPC? Los móviles vinculados se conservan.") {
+                return Ok(());
+            }
+            set_startup_for(None)?;
+            install::elevate(install::ADMIN_UNINSTALL)?;
+            message("MandoPC se desinstaló.", MB_ICONINFORMATION);
+            Ok(())
+        })()),
+        _ => None,
     }
 }
 
@@ -328,6 +390,22 @@ fn run() -> Result<()> {
 }
 
 fn main() {
+    if let Some(result) = installer_command() {
+        if let Err(error) = result {
+            message(&format!("No se pudo completar: {error:#}"), MB_ICONERROR);
+            std::process::exit(1);
+        }
+        return;
+    }
+    let background = std::env::args().any(|a| a == "--background");
+    if !background && !local_only() {
+        match offer_install() {
+            Ok(true) => return,
+            Ok(false) => {}
+            // Sin instalar tambien funciona: se avisa y se abre.
+            Err(error) => message(&format!("No se pudo instalar: {error:#}"), MB_ICONERROR),
+        }
+    }
     // Una sola copia abierta: si ya existe, se muestra su ventana. La instancia de pruebas
     // (MANDOPC_LOCAL) va aparte para no interferir con la instalada.
     let name = if local_only() { w!("Local\\MandoPC-pruebas") } else { w!("Local\\MandoPC") };

@@ -3,6 +3,24 @@
 El proyecto nació el 28 de noviembre de 2026. Las versiones anteriores a la 2.1.0 se
 desarrollaron antes de crear el repositorio: se describen aquí, pero no tienen commits propios.
 
+## 2.2.0 — 2026-11-29
+
+### Puntero fluido
+
+- La app enviaba los movimientos con la espera de red activada (algoritmo de Nagle): llegaban al
+  PC a ráfagas. Ahora salen al instante.
+- Mientras controlas el PC, la app pide al teléfono que el Wi-Fi no ahorre energía.
+- Los toques se leen a la frecuencia del panel, sin agruparlos por fotograma.
+- Medido en un Pixel 9 Pro (una prueba de 8 segundos antes y otra después): la respuesta de red
+  pasó de 33 ms a 3 ms de mediana y el puntero, de 84 a 200 movimientos por segundo, con 6 parones
+  de más de 50 ms frente a 33. Siguen existiendo picos sueltos propios del WiFi.
+
+### Instalación sin scripts
+
+- `mandopc.exe` se instala, actualiza y desinstala solo.
+- Aparece en «Aplicaciones instaladas» de Windows.
+- Se eliminan los scripts de instalación y de vinculación; los de compilar pasan a `scripts/`.
+
 ## 2.1.0 — 2026-11-29
 
 ### Programa de PC

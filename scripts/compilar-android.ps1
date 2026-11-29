@@ -4,7 +4,7 @@
 param([string]$Instalar)
 
 $ErrorActionPreference = 'Stop'
-$raiz = $PSScriptRoot
+$raiz = Split-Path $PSScriptRoot
 $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { 'C:\Android\Sdk' }
 $jdk = 'C:\Program Files\Eclipse Adoptium\jdk-17.0.13.11-hotspot'
 if (Test-Path $jdk) { $env:JAVA_HOME = $jdk }

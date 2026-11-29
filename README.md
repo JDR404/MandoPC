@@ -8,7 +8,7 @@ red.
   al reloj.
 - **App Android:** Kotlin y Jetpack Compose. Un APK de unos 1,2 MB.
 
-Versión actual: **2.1.0** · [Historial de cambios](CHANGELOG.md) · [Protocolo](docs/PROTOCOLO.md)
+Versión actual: **2.2.0** · [Historial de cambios](CHANGELOG.md) · [Protocolo](docs/PROTOCOLO.md)
 
 ## Cómo se ve
 
@@ -61,33 +61,32 @@ confirmar; quedan 15 segundos para cancelar.
 - Android 8.0 o posterior.
 - PC y móvil en la **misma red local**, marcada como *privada* en Windows.
 
-## Instalación
+## Descargar e instalar
 
-1. Clona o descarga este repositorio. Baja `mandopc.exe` y `MandoPC.apk` de la
-   [última versión](../../releases/latest) y guárdalos en una carpeta `dist` dentro de este
-   proyecto (o [compílalos](#compilar)).
-2. **PC:** abre PowerShell desde el menú Inicio, entra en la carpeta del proyecto y ejecuta:
+Los programas están en **[Releases → última versión](../../releases/latest)**. No hace falta
+descargar el código ni ejecutar scripts.
 
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\instalar-pc.ps1
-   ```
+> El repositorio es privado: para descargar hay que iniciar sesión en GitHub con una cuenta que
+> tenga acceso.
 
-   Pide permiso de administrador una sola vez. Copia el programa a `Archivos de programa`, abre
-   los puertos solo para la red local, crea el acceso directo y activa el arranque con Windows.
-3. **Móvil:** copia el APK al teléfono e instálalo, o hazlo desde el PC con depuración
-   inalámbrica (el script busca el teléfono, pide el código de Android, instala y abre la app):
+### PC (Windows)
 
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\vincular-movil.ps1
-   ```
+1. Descarga **`mandopc.exe`** y ábrelo.
+2. Responde **Sí** a «¿Instalar MandoPC en este PC?» y acepta el permiso de administrador.
 
-Para actualizar, repite los mismos pasos: se conservan los móviles vinculados.
+Se copia a `Archivos de programa`, se permite en el cortafuegos solo para tu red local, aparece
+en el menú Inicio y se abre con Windows. El ejecutable no está firmado, así que Windows puede
+mostrar «Windows protegió su PC»: pulsa **Más información → Ejecutar de todas formas**.
 
-Para desinstalar del PC:
+- **Actualizar:** abre el `mandopc.exe` nuevo y acepta la actualización.
+- **Desinstalar:** *Configuración → Aplicaciones → Aplicaciones instaladas → MandoPC*.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\instalar-pc.ps1 -Desinstalar
-```
+### Móvil (Android)
+
+1. En el teléfono, descarga **`MandoPC.apk`** de la misma página y ábrelo.
+2. Permite instalar desde el navegador cuando Android lo pida.
+
+Para actualizar, instala el APK nuevo encima: se conserva la vinculación.
 
 ## Primer uso
 
@@ -106,9 +105,7 @@ reloj.
 | «Código incorrecto o caducado» | Genera otro. Cada código sirve una vez y se anula tras cinco fallos. |
 | «La identidad del PC cambió» | Se borró `%APPDATA%\MandoPC` o es otro equipo: vincula de nuevo. |
 | No responde en una ventana concreta | Windows impide controlar ventanas de administrador, avisos de UAC y la pantalla de bloqueo. |
-| `adb` rechaza el teléfono | Vuelve a vincular la depuración inalámbrica con `vincular-movil.ps1`. |
-
-El registro de depuración de `adb` está en `%TEMP%\adb.log`.
+| El puntero va a tirones | Usa la banda de 5 GHz del WiFi y acerca el teléfono al router. La app ya pide al teléfono que no ahorre energía mientras está abierta. |
 
 ## Seguridad
 
@@ -124,7 +121,7 @@ El registro de depuración de `adb` está en `%TEMP%\adb.log`.
 ## Límites
 
 - No funciona desde internet, a propósito. Con una VPN como Tailscale habría que permitirla en el
-  cortafuegos, porque el instalador solo abre la red local.
+  cortafuegos, porque el programa solo abre la red local.
 - La pantalla se envía como imágenes JPEG de las zonas que cambian: va bien para el escritorio,
   no para vídeo ni juegos. No se transmite el sonido.
 - El APK está firmado con la clave de pruebas de Android: es para uso personal, no para Play Store.
@@ -137,11 +134,11 @@ Se necesita:
 - JDK 17 y Android SDK 35 (variable `ANDROID_HOME`, o `C:\Android\Sdk`).
 
 ```powershell
-.\compilar-pc.ps1
+.\scripts\compilar-pc.ps1
 ```
 
 ```powershell
-.\compilar-android.ps1
+.\scripts\compilar-android.ps1
 ```
 
 Los resultados quedan en `dist\`.
@@ -154,6 +151,7 @@ Los resultados quedan en `dist\`.
 | `pc/` | Servidor, captura de pantalla (DXGI con respaldo GDI), ratón y teclado, ventana (Slint). |
 | `android/` | App del móvil (Kotlin, Compose). `net/Protocol.kt` debe coincidir con `core/`. |
 | `docs/` | Capturas y descripción del protocolo. |
+| `scripts/` | Compilación (solo para desarrollar). |
 
 ## Pruebas
 
@@ -166,8 +164,8 @@ cargo test
 | Orden | Qué comprueba |
 |---|---|
 | `cargo test` | Protocolo, cifrado, compresión y el servidor completo con un cliente real y entrada simulada. |
-| `.\compilar-android.ps1` | Gestos, mensajes y fotogramas de la app. |
-| `cargo run -p mandopc --example ensayo -- ensayo 47830` | Servidor que solo anota las órdenes. Con él en marcha, define `$env:MANDOPC_CODE` con el código que imprime y ejecuta `.\compilar-android.ps1` para probar la app contra él. |
+| `.\scripts\compilar-android.ps1` | Gestos, mensajes y fotogramas de la app. |
+| `cargo run -p mandopc --example ensayo -- ensayo 47830` | Servidor que solo anota las órdenes. Con él en marcha, define `$env:MANDOPC_CODE` con el código que imprime y ejecuta `.\scripts\compilar-android.ps1` para probar la app contra él. |
 | `cargo run -p mandopc --example vista -- docs` | Dibuja la ventana del PC en cada estado. |
 | `cargo test --release -p mandopc --test real_screen -- --ignored --nocapture` | Mide la captura real (solo lee la pantalla). |
 
