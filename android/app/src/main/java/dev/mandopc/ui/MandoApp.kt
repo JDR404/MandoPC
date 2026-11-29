@@ -28,6 +28,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,6 +44,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import android.content.res.Configuration
+import android.os.Build
+import android.view.InputDevice
 import dev.mandopc.MandoViewModel
 import dev.mandopc.Stage
 import dev.mandopc.Tab
@@ -57,6 +60,13 @@ fun MandoApp(model: MandoViewModel) {
         CompositionLocalProvider(LocalVibrate provides model.settings.vibrate) {
             val view = LocalView.current
             val awake = model.settings.keepAwake && model.stage == Stage.CONNECTED
+            val connected = model.stage == Stage.CONNECTED
+            LaunchedEffect(connected) {
+                // Android agrupa los toques por fotograma; para el puntero interesan al instante.
+                if (connected && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    view.requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_POINTER)
+                }
+            }
             DisposableEffect(awake) {
                 view.keepScreenOn = awake
                 onDispose { view.keepScreenOn = false }

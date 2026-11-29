@@ -47,6 +47,7 @@ private val QUALITIES = listOf(Triple(960, 45, 30), Triple(1280, 62, 30), Triple
 class MandoViewModel(application: Application) : AndroidViewModel(application) {
     private val store = SettingsStore(application.filesDir)
     private val main = Handler(Looper.getMainLooper())
+    private val wifi = LowLatencyWifi(application)
 
     var settings by mutableStateOf(store.load())
         private set
@@ -152,6 +153,7 @@ class MandoViewModel(application: Application) : AndroidViewModel(application) {
         retry?.cancel()
         connection?.close()
         connection = null
+        wifi.set(false)
     }
 
     private fun start(target: String, login: Login) {
@@ -182,6 +184,7 @@ class MandoViewModel(application: Application) : AndroidViewModel(application) {
             message = ""
             screen = null
             stage = Stage.CONNECTED
+            wifi.set(visible)
             updateStream()
         }
 
@@ -222,6 +225,7 @@ class MandoViewModel(application: Application) : AndroidViewModel(application) {
 
         override fun onEnd(failure: Failure, wasReady: Boolean) = ui {
             connection = null
+            wifi.set(false)
             val credentials = settings.credentials
             val canRetry = failure == Failure.NETWORK && credentials != null && wanted &&
                 (wasReady || attempts > 0) && attempts < RETRIES
@@ -249,6 +253,7 @@ class MandoViewModel(application: Application) : AndroidViewModel(application) {
     fun setVisible(now: Boolean) {
         if (visible == now) return
         visible = now
+        wifi.set(now && stage == Stage.CONNECTED)
         // Si la conexion se perdio con la pantalla apagada, se recupera al volver.
         if (now && wanted && stage == Stage.DISCONNECTED) connectSaved() else updateStream()
     }

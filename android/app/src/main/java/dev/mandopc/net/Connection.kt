@@ -1,8 +1,11 @@
 package dev.mandopc.net
 
+import java.net.InetAddress
+import java.net.Socket
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.concurrent.TimeUnit
+import javax.net.SocketFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
 import okhttp3.OkHttpClient
@@ -39,6 +42,23 @@ interface ConnectionListener {
 
     /** Se llama una sola vez, salvo que se haya cerrado con [Connection.close]. */
     fun onEnd(failure: Failure, wasReady: Boolean)
+}
+
+/**
+ * Sockets sin el algoritmo de Nagle. Java lo trae activo y, junto con la confirmacion
+ * retrasada de Windows, retiene los mensajes pequeños: el puntero se mueve a tirones.
+ */
+object ImmediateSockets : SocketFactory() {
+    private val base = getDefault()
+    private fun Socket.immediate() = apply { tcpNoDelay = true }
+
+    override fun createSocket(): Socket = base.createSocket().immediate()
+    override fun createSocket(host: String, port: Int): Socket = base.createSocket(host, port).immediate()
+    override fun createSocket(host: InetAddress, port: Int): Socket = base.createSocket(host, port).immediate()
+    override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket =
+        base.createSocket(host, port, localHost, localPort).immediate()
+    override fun createSocket(address: InetAddress, port: Int, localAddress: InetAddress, localPort: Int): Socket =
+        base.createSocket(address, port, localAddress, localPort).immediate()
 }
 
 /**
@@ -81,6 +101,7 @@ class Connection(address: String, private val login: Login, private val listener
         }
         val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
         client = OkHttpClient.Builder()
+            .socketFactory(ImmediateSockets)
             .sslSocketFactory(tls.socketFactory, trust)
             // La identidad la garantiza la huella fijada, no el nombre.
             .hostnameVerifier { _, _ -> true }
