@@ -66,9 +66,6 @@ confirmar; quedan 15 segundos para cancelar.
 Los programas están en **[Releases → última versión](../../releases/latest)**. No hace falta
 descargar el código ni ejecutar scripts.
 
-> El repositorio es privado: para descargar hay que iniciar sesión en GitHub con una cuenta que
-> tenga acceso.
-
 ### PC (Windows)
 
 1. Descarga **`mandopc.exe`** y ábrelo.
@@ -174,7 +171,7 @@ instancia aparte que solo acepta conexiones desde el propio PC.
 
 ## Licencias
 
-Proyecto privado, sin licencia pública. La interfaz del PC usa
+Repositorio público para consulta; todos los derechos reservados (no incluye licencia de uso, copia ni redistribución del código). La interfaz del PC usa
 [Slint](https://slint.dev), disponible bajo GPL-3.0 o su licencia libre de regalías: revisa sus
 condiciones antes de distribuir MandoPC. La app Android usa Jetpack Compose y OkHttp
 (Apache 2.0).
