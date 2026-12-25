@@ -160,6 +160,7 @@ pub async fn connect(address: &str, login: Login) -> Result<Connected, Failure> 
     tcp.set_nodelay(true).map_err(network)?;
 
     let seen = Arc::new(Mutex::new(None));
+    #[allow(deprecated)] // ring: suficiente aqui y mucho mas facil de compilar que aws-lc.
     let provider = Arc::new(ring::default_provider());
     let verifier = Pinned { expected: expected.clone(), seen: seen.clone(), provider: provider.clone() };
     let config = ClientConfig::builder_with_provider(provider)

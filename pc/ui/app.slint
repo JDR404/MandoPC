@@ -1,5 +1,5 @@
 // Ventana de MandoPC (760x540), segun el artboard "PC" del lienzo de diseño.
-import { ScrollView, Palette } from "std-widgets.slint";
+import { AboutSlint, ScrollView, Palette } from "std-widgets.slint";
 
 export struct DeviceRow {
     id: string,
@@ -113,6 +113,8 @@ export component AppWindow inherits Window {
     background: Theme.background;
 
     in property <string> pc-name;
+    in property <string> version;
+    in-out property <bool> about;
     in property <bool> failed;
     in property <string> error-detail;
     in property <string> error-advice;
@@ -537,6 +539,38 @@ export component AppWindow inherits Window {
                 font-size: 12px;
                 horizontal-stretch: 1;
                 horizontal-alignment: right;
+            }
+            Action { text: "Acerca de"; clicked => { root.about = true; } }
+        }
+    }
+
+    // La licencia de Slint pide mostrar su distintivo en un "Acerca de".
+    if root.about: Rectangle {
+        y: 36px;
+        height: parent.height - 36px;
+        background: #000000c0;
+        TouchArea { }
+        Rectangle {
+            width: 420px;
+            height: 330px;
+            border-radius: 18px;
+            background: Theme.panel;
+            VerticalLayout {
+                padding: 24px;
+                spacing: 12px;
+                Bold { text: "MandoPC " + root.version; font-size: 20px; horizontal-alignment: center; }
+                Label {
+                    text: "Controla este PC desde tu móvil por la red local.\nLas licencias de los componentes están en github.com/JDR404/MandoPC";
+                    color: Theme.muted;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                }
+                AboutSlint { vertical-stretch: 1; }
+                HorizontalLayout {
+                    alignment: center;
+                    Action { text: "Cerrar"; min-width: 120px; clicked => { root.about = false; } }
+                }
             }
         }
     }

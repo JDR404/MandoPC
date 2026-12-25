@@ -159,6 +159,10 @@ pub enum ServerMsg {
     Notice {
         msg: String,
     },
+    /// Los monitores cambiaron con la sesion abierta.
+    Monitors {
+        monitors: Vec<MonitorInfo>,
+    },
 }
 
 /// Respuesta al descubrimiento por UDP.

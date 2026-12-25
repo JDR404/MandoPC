@@ -27,7 +27,7 @@ sealed interface Login {
 enum class Failure(val message: String) {
     BAD_CODE("Código incorrecto o caducado"),
     REVOKED("El PC ya no reconoce este móvil. Vincúlalo de nuevo"),
-    OTHER_CERTIFICATE("La identidad del PC cambió. Vincúlalo de nuevo"),
+    OTHER_CERTIFICATE("En esa dirección hay otro equipo, no tu PC vinculado. Si reinstalaste MandoPC, vincúlalo de nuevo"),
     NETWORK("No se pudo conectar. Revisa la red y que MandoPC esté abierto en el PC"),
 }
 
@@ -39,6 +39,9 @@ interface ConnectionListener {
     fun onFrame(data: ByteArray)
     fun onCursor(x: Float, y: Float, visible: Boolean)
     fun onNotice(message: String)
+
+    /** Cambio el numero de monitores del PC con la conexion abierta. */
+    fun onMonitors(count: Int) {}
 
     /** Se llama una sola vez, salvo que se haya cerrado con [Connection.close]. */
     fun onEnd(failure: Failure, wasReady: Boolean)
@@ -206,6 +209,7 @@ class Connection(address: String, private val login: Login, private val listener
             "cursor" -> listener.onCursor(
                 message.getDouble("x").toFloat(), message.getDouble("y").toFloat(), message.getBoolean("visible"))
             "notice" -> listener.onNotice(message.getString("msg"))
+            "monitors" -> listener.onMonitors(message.getJSONArray("monitors").length())
         }
     }
 }

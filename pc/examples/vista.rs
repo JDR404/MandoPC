@@ -68,6 +68,11 @@ fn main() -> Result<()> {
     app.set_asking("a".into());
     save(&window, folder.join("pc-quitar.png"))?;
 
+    app.set_version(env!("CARGO_PKG_VERSION").into());
+    app.set_about(true);
+    save(&window, folder.join("pc-acerca.png"))?;
+    app.set_about(false);
+
     app.set_devices(ModelRc::new(VecModel::from(Vec::<DeviceRow>::new())));
     save(&window, folder.join("pc-vacio.png"))?;
 

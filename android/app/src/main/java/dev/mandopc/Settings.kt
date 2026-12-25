@@ -19,6 +19,8 @@ data class Settings(
     val vibrate: Boolean = true,
     val keepAwake: Boolean = true,
     val autoConnect: Boolean = true,
+    /** Pedir huella, cara o PIN del telefono al abrir. */
+    val requireUnlock: Boolean = false,
 ) {
     val sensitivity get() = floatArrayOf(0.9f, 1.5f, 2.4f)[pointerSpeed.coerceIn(0, 2)]
     val wheelFactor get() = floatArrayOf(2.4f, 4f, 7f)[wheelSpeed.coerceIn(0, 2)]
@@ -47,6 +49,7 @@ class SettingsStore(folder: File) {
             vibrate = json.optBoolean("vibrate", base.vibrate),
             keepAwake = json.optBoolean("keepAwake", base.keepAwake),
             autoConnect = json.optBoolean("autoConnect", base.autoConnect),
+            requireUnlock = json.optBoolean("requireUnlock", base.requireUnlock),
         )
     }.getOrDefault(Settings())
 
@@ -63,6 +66,7 @@ class SettingsStore(folder: File) {
             .put("vibrate", settings.vibrate)
             .put("keepAwake", settings.keepAwake)
             .put("autoConnect", settings.autoConnect)
+            .put("requireUnlock", settings.requireUnlock)
         settings.credentials?.let {
             json.put("credentials",
                 JSONObject().put("id", it.id).put("token", it.token).put("fingerprint", it.fingerprint))

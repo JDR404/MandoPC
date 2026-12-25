@@ -3,11 +3,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::net::Ipv4Addr;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
 use mandopc::capture::WindowsScreens;
@@ -22,11 +23,13 @@ use slint::{
     CloseRequestResponse, ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel,
 };
 use tray_icon::menu::{Menu, MenuEvent, MenuItem};
-use tray_icon::{Icon, MouseButton, TrayIconBuilder, TrayIconEvent};
+use tray_icon::{Icon, MouseButton, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use windows::core::{w, HSTRING};
-use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HWND};
+use windows::Win32::System::LibraryLoader::{SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+use windows::Win32::UI::Shell::{Shell_NotifyIconW, NIF_INFO, NIIF_INFO, NIM_MODIFY, NOTIFYICONDATAW};
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, MessageBoxW, SetForegroundWindow, ShowWindow, IDYES, MB_ICONERROR, MB_ICONINFORMATION,
     MB_ICONQUESTION, MB_YESNO, MESSAGEBOX_STYLE, SW_RESTORE,
@@ -35,6 +38,9 @@ use winreg::enums::HKEY_CURRENT_USER;
 use winreg::RegKey;
 
 slint::include_modules!();
+
+/// Un movil que se reconecta (al encender la pantalla, por ejemplo) no vuelve a avisar enseguida.
+const NOTIFY_AGAIN: Duration = Duration::from_secs(600);
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
@@ -64,8 +70,9 @@ fn set_startup_for(program: Option<&Path>) -> Result<()> {
     Ok(())
 }
 
-/// Monitor verde con un triangulo, dibujado en memoria para no cargar archivos.
-fn tray_image() -> Result<Icon> {
+/// Monitor verde con un triangulo, dibujado en memoria para no cargar archivos. Con un movil
+/// conectado lleva un punto naranja.
+fn tray_image(connected: bool) -> Result<Icon> {
     const SIZE: i32 = 32;
     let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
     for y in 0..SIZE {
@@ -74,7 +81,10 @@ fn tray_image() -> Result<Icon> {
             let inside = (5..27).contains(&x) && (7..21).contains(&y);
             let play = (13..21).contains(&x) && (y - 14).abs() <= (20 - x) / 2;
             let foot = (11..21).contains(&x) && (25..28).contains(&y);
-            let color: [u8; 4] = if play {
+            let dot = connected && (x - 25).pow(2) + (y - 25).pow(2) <= 36;
+            let color: [u8; 4] = if dot {
+                [255, 159, 67, 255]
+            } else if play {
                 [238, 241, 244, 255]
             } else if (screen && !inside) || foot {
                 [61, 220, 151, 255]
@@ -87,6 +97,83 @@ fn tray_image() -> Result<Icon> {
         }
     }
     Ok(Icon::from_rgba(rgba, SIZE as u32, SIZE as u32)?)
+}
+
+/// Aviso de Windows desde el icono de la bandeja.
+fn notify(tray: &TrayIcon, title: &str, text: &str) {
+    fn fill(target: &mut [u16], text: &str) {
+        let limit = target.len() - 1;
+        for (slot, unit) in target[..limit].iter_mut().zip(text.encode_utf16()) {
+            *slot = unit;
+        }
+    }
+    let mut data = NOTIFYICONDATAW {
+        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: HWND(tray.window_handle() as _),
+        uFlags: NIF_INFO,
+        dwInfoFlags: NIIF_INFO,
+        ..Default::default()
+    };
+    let (mut info, mut heading) = ([0u16; 256], [0u16; 64]);
+    fill(&mut info, text);
+    fill(&mut heading, title);
+    data.szInfo = info;
+    data.szInfoTitle = heading;
+    // La biblioteca no expone el numero del icono; esa ventana solo tiene uno y es muy bajo.
+    for id in 0..16 {
+        data.uID = id;
+        // SAFETY: la estructura esta completa y Windows solo la lee durante la llamada.
+        if unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool() {
+            return;
+        }
+    }
+}
+
+/// Avisa de los moviles que se conectan y lo refleja en el icono.
+struct Watcher {
+    /// Movil -> ultima vez que se aviso.
+    notified: HashMap<String, Instant>,
+    online: Vec<String>,
+}
+
+impl Watcher {
+    fn new(server: &Server) -> Self {
+        // Los ya vinculados se conocen: el aviso de "nuevo" es solo para los demas.
+        let known = server.devices.list();
+        let past = Instant::now().checked_sub(NOTIFY_AGAIN).unwrap_or_else(Instant::now);
+        Watcher { notified: known.into_iter().map(|d| (d.id, past)).collect(), online: Vec::new() }
+    }
+
+    fn check(&mut self, server: &Server, tray: &TrayIcon) {
+        let mut online = server.connected();
+        online.sort();
+        online.dedup();
+        if online == self.online {
+            return;
+        }
+        let devices = server.devices.list();
+        for id in online.iter().filter(|id| !self.online.contains(id)) {
+            let Some(device) = devices.iter().find(|d| d.id == *id) else { continue };
+            let last = self.notified.insert(id.clone(), Instant::now());
+            let text = "Puede ver la pantalla y controlar este PC. Si no eres tú, quítalo en MandoPC.";
+            match last {
+                None => notify(tray, &format!("Móvil vinculado: {}", device.name), text),
+                Some(last) if last.elapsed() >= NOTIFY_AGAIN => {
+                    notify(tray, &format!("{} se conectó", device.name), text)
+                }
+                Some(_) => {}
+            }
+        }
+        if let Ok(icon) = tray_image(!online.is_empty()) {
+            let _ = tray.set_icon(Some(icon));
+        }
+        let _ = tray.set_tooltip(Some(match online.len() {
+            0 => "MandoPC".to_string(),
+            1 => "MandoPC: 1 móvil conectado".to_string(),
+            n => format!("MandoPC: {n} móviles conectados"),
+        }));
+        self.online = online;
+    }
 }
 
 fn show(app: &AppWindow) {
@@ -209,9 +296,10 @@ fn offer_install() -> Result<bool> {
 /// Atiende las ordenes de instalacion. `None` si hay que abrir la aplicacion.
 fn installer_command() -> Option<Result<()>> {
     let argument = std::env::args().nth(1)?;
+    let parent = std::env::args().nth(2).and_then(|pid| pid.parse().ok());
     match argument.as_str() {
-        install::ADMIN_INSTALL => Some(install::install_as_admin()),
-        install::ADMIN_UNINSTALL => Some(install::uninstall_as_admin()),
+        install::ADMIN_INSTALL => Some(install::install_as_admin(parent)),
+        install::ADMIN_UNINSTALL => Some(install::uninstall_as_admin(parent)),
         "--desinstalar" => Some((|| {
             if !ask("¿Desinstalar MandoPC? Los móviles vinculados se conservan.") {
                 return Ok(());
@@ -244,6 +332,7 @@ fn run() -> Result<()> {
     let app = AppWindow::new()?;
     let failure: Rc<Option<String>> = Rc::new(started.as_ref().err().map(|error| format!("{error:#}")));
     app.set_pc_name(server.name.as_str().into());
+    app.set_version(env!("CARGO_PKG_VERSION").into());
     app.set_autostart(startup_enabled());
     app.window().on_close_requested(|| CloseRequestResponse::HideWindow);
 
@@ -348,8 +437,8 @@ fn run() -> Result<()> {
     let open = MenuItem::new("Abrir MandoPC", true, None);
     let quit = MenuItem::new("Salir", true, None);
     menu.append_items(&[&open, &quit])?;
-    let _tray = TrayIconBuilder::new()
-        .with_icon(tray_image()?)
+    let tray = TrayIconBuilder::new()
+        .with_icon(tray_image(false)?)
         .with_tooltip("MandoPC")
         .with_menu(Box::new(menu))
         .with_menu_on_left_click(false)
@@ -358,6 +447,7 @@ fn run() -> Result<()> {
     update();
     let timer = Timer::default();
     let mut ticks = 0u32;
+    let mut watcher = Watcher::new(&server);
     timer.start(TimerMode::Repeated, Duration::from_millis(150), {
         let weak = app.as_weak();
         move || {
@@ -375,6 +465,9 @@ fn run() -> Result<()> {
                 }
             }
             ticks = ticks.wrapping_add(1);
+            if ticks.is_multiple_of(4) {
+                watcher.check(&server, &tray);
+            }
             // La ventana oculta no necesita actualizarse.
             if ticks.is_multiple_of(2) && app.window().is_visible() {
                 update();
@@ -390,6 +483,8 @@ fn run() -> Result<()> {
 }
 
 fn main() {
+    // Antes que nada: las DLL que se carguen despues, solo de System32.
+    let _ = unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
     if let Some(result) = installer_command() {
         if let Err(error) = result {
             message(&format!("No se pudo completar: {error:#}"), MB_ICONERROR);

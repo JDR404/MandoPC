@@ -3,6 +3,38 @@
 El proyecto nació el 28 de noviembre de 2026. Las versiones anteriores a la 2.1.0 se
 desarrollaron antes de crear el repositorio: se describen aquí, pero no tienen commits propios.
 
+## 2.3.0 — 2026-12-25
+
+Versión de seguridad y correcciones: se recomienda actualizar el PC y el móvil.
+
+### Programa de PC
+
+- **Instalador corregido:** en la 2.2.0 se cerraba a sí mismo a mitad; instalaba, pero no abría el
+  programa ni activaba el arranque con Windows.
+- Solo carga bibliotecas de Windows, nunca las que haya junto al archivo descargado.
+- Ya no necesita tener instalado «Visual C++ Redistributable».
+- Las conexiones que no se identifican ya no pueden dejar fuera al móvil.
+- El cortafuegos bloquea MandoPC en redes públicas y limita la búsqueda a la red local.
+- Aviso de Windows cuando se conecta o se vincula un móvil; el icono muestra un punto naranja
+  mientras hay alguno conectado.
+- Sigue los cambios de monitor y de resolución sin reconectar.
+- Una sola conexión por móvil: la nueva reemplaza a la anterior.
+- Si la lista de móviles se daña, se guarda aparte en vez de perderse.
+- Nuevo **Acerca de** y archivo con las licencias de terceros.
+
+### App Android
+
+- Encontrar otro equipo en la dirección guardada ya no borra la vinculación; si tu PC cambió de
+  dirección, la app lo busca y se conecta.
+- Opción para **pedir huella o PIN al abrir** (Ajustes → Conexión).
+- El acceso al PC no se copia a otro teléfono al cambiar de móvil.
+- Firmada con una clave propia; se actualiza encima de las versiones anteriores.
+
+### Proyecto
+
+- Pruebas, análisis y revisión de vulnerabilidades automáticas en GitHub.
+- Dependencias actualizadas (tres avisos de seguridad de `serde_json`).
+
 ## 2.2.0 — 2026-11-29
 
 ### Puntero fluido

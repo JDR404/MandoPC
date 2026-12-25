@@ -63,7 +63,8 @@ impl Input for FakeInput {
     }
 }
 
-struct FakeScreens;
+#[derive(Default)]
+struct FakeScreens(std::sync::atomic::AtomicBool);
 struct FakeCapture;
 
 impl Capture for FakeCapture {
@@ -74,6 +75,9 @@ impl Capture for FakeCapture {
 
 impl Screens for FakeScreens {
     fn monitors(&self) -> Vec<Monitor> {
+        if self.0.load(std::sync::atomic::Ordering::SeqCst) {
+            return vec![Monitor { left: 0, top: 0, width: 800, height: 600 }];
+        }
         vec![
             Monitor { left: 0, top: 0, width: 1920, height: 1080 },
             Monitor { left: 1920, top: 6, width: 1280, height: 720 },
@@ -87,6 +91,7 @@ impl Screens for FakeScreens {
 struct Fixture {
     server: Arc<Server>,
     input: Arc<FakeInput>,
+    screens: Arc<FakeScreens>,
     address: String,
     folder: std::path::PathBuf,
 }
@@ -102,9 +107,10 @@ async fn start() -> Fixture {
     let folder = std::env::temp_dir().join(format!("mandopc-test-{unique}"));
     std::fs::create_dir_all(&folder).unwrap();
     let input = Arc::new(FakeInput::default());
-    let server = Server::new(&folder, "PRUEBA".into(), input.clone(), Arc::new(FakeScreens)).unwrap();
+    let screens = Arc::new(FakeScreens::default());
+    let server = Server::new(&folder, "PRUEBA".into(), input.clone(), screens.clone()).unwrap();
     let port = server.start(Ipv4Addr::LOCALHOST, 0, 0).await.unwrap();
-    Fixture { server, input, address: format!("127.0.0.1:{port}"), folder }
+    Fixture { server, input, screens, address: format!("127.0.0.1:{port}"), folder }
 }
 
 async fn pair(fixture: &Fixture) -> Connected {
@@ -288,4 +294,41 @@ async fn phone_session_rebuilds_the_picture_and_stays_alive() {
     assert_eq!(end, End::Closed);
     assert!(seen[0].abs_diff(40) <= 2 && seen[1].abs_diff(200) <= 2, "{seen:?}");
     let _ = std::fs::remove_dir_all(folder);
+}
+
+#[tokio::test]
+async fn silent_connections_do_not_lock_out_the_phone() {
+    let fixture = start().await;
+    let saved = pair(&fixture).await.credentials;
+    let mut silent = Vec::new();
+    for _ in 0..40 {
+        silent.push(tokio::net::TcpStream::connect(&fixture.address).await.unwrap());
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let entered = timeout(Duration::from_secs(3), connect(&fixture.address, Login::Saved(saved))).await;
+    assert!(entered.expect("tardo demasiado").is_ok());
+}
+
+#[tokio::test]
+async fn a_new_connection_replaces_the_old_one() {
+    let fixture = start().await;
+    let mut old = pair(&fixture).await;
+    let new = connect(&fixture.address, Login::Saved(old.credentials.clone())).await.unwrap();
+    assert!(matches!(next(&mut old.socket).await, None | Some(Message::Close(_))));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(fixture.server.connected(), std::slice::from_ref(&new.credentials.id));
+}
+
+#[tokio::test]
+async fn follows_monitor_changes() {
+    let fixture = start().await;
+    let mut session = pair(&fixture).await;
+    fixture.screens.0.store(true, std::sync::atomic::Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    // El segundo monitor ya no existe y el primero es mas pequeño.
+    send(&mut session.socket, &ClientMsg::Point { m: 1, x: 1.0, y: 1.0 }).await.unwrap();
+    send(&mut session.socket, &ClientMsg::Point { m: 0, x: 1.0, y: 1.0 }).await.unwrap();
+    let Some(Message::Text(text)) = next(&mut session.socket).await else { panic!("sin aviso") };
+    assert!(text.contains("monitors") && text.contains("800"), "{text}");
+    assert_eq!(fixture.input.wait(1).await, ["to 799 599"]);
 }

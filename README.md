@@ -8,7 +8,7 @@ red.
   al reloj.
 - **App Android:** Kotlin y Jetpack Compose. Un APK de unos 1,2 MB.
 
-Versión actual: **2.2.0** · [Historial de cambios](CHANGELOG.md) · [Protocolo](docs/PROTOCOLO.md)
+Versión actual: **2.3.0** · [Historial de cambios](CHANGELOG.md) · [Protocolo](docs/PROTOCOLO.md)
 
 ## Cómo se ve
 
@@ -34,7 +34,7 @@ Las imágenes del PC usan datos de ejemplo.
 | **Pantalla** | Ver el PC en vivo, tocar para hacer clic, zoom con dos dedos, arrastrar o desplazar, cambiar de monitor y tres calidades. |
 | **Teclas** | Teclado del móvil (con autocorrector y emojis), flechas, Esc, Tab, Enter, Inicio, Fin, Borrar, Supr, Ctrl/Alt/Shift/Win, Copiar, Pegar, Deshacer, Alt+Tab, Escritorio y Cerrar ventana. |
 | **Control** | Reproducir y pausar, anterior y siguiente, volumen, silencio, atrás y adelante, pantalla completa, bloquear, suspender, reiniciar, apagar y cancelar. |
-| **Ajustes** | Velocidad del puntero y de la rueda, lado de la rueda, desplazamiento invertido, clic al tocar, calidad de imagen, vibración, pantalla siempre encendida, conectar al abrir y olvidar el PC. |
+| **Ajustes** | Velocidad del puntero y de la rueda, lado de la rueda, desplazamiento invertido, clic al tocar, calidad de imagen, vibración, pantalla siempre encendida, conectar al abrir, pedir huella o PIN y olvidar el PC. |
 
 **Gestos del panel táctil**
 
@@ -53,7 +53,9 @@ confirmar; quedan 15 segundos para cancelar.
 - Código de vinculación de 8 caracteres, con cuenta atrás de 3 minutos.
 - Lista de móviles autorizados; puedes quitar cualquiera y se desconecta al instante.
 - Dirección del PC con botón para copiarla.
-- Icono junto al reloj y opción **Iniciar con Windows**.
+- Icono junto al reloj, con un punto naranja si hay un móvil conectado, y opción **Iniciar con
+  Windows**.
+- Aviso de Windows cuando se conecta o se vincula un móvil.
 
 ## Requisitos
 
@@ -100,7 +102,7 @@ reloj.
 |---|---|
 | El móvil no encuentra el PC | Misma red WiFi, red *privada* en Windows y MandoPC abierto. Prueba escribiendo la IP. |
 | «Código incorrecto o caducado» | Genera otro. Cada código sirve una vez y se anula tras cinco fallos. |
-| «La identidad del PC cambió» | Se borró `%APPDATA%\MandoPC` o es otro equipo: vincula de nuevo. |
+| «En esa dirección hay otro equipo» | Estás en otra red o el PC cambió de dirección: la app lo busca sola. Si reinstalaste Windows o borraste `%APPDATA%\MandoPC`, vincula de nuevo. |
 | No responde en una ventana concreta | Windows impide controlar ventanas de administrador, avisos de UAC y la pantalla de bloqueo. |
 | El puntero va a tirones | Usa la banda de 5 GHz del WiFi y acerca el teléfono al router. La app ya pide al teléfono que no ahorre energía mientras está abierta. |
 
@@ -113,7 +115,10 @@ reloj.
 - El PC guarda solo el *hash* del acceso de cada móvil, en `%APPDATA%\MandoPC`.
 - Solo se aceptan direcciones de red local y se rechazan las conexiones de páginas web.
 - Al cortarse la conexión se sueltan los botones que estuvieran pulsados.
-- **Un móvil vinculado controla el PC por completo.** Si pierdes el teléfono, quítalo en el PC.
+- El cortafuegos lo permite solo en redes privadas y lo bloquea en las públicas.
+- **Un móvil vinculado controla el PC por completo.** Activa **Pedir huella o PIN al abrir** en los
+  ajustes de la app y, si pierdes el teléfono, quítalo en el PC.
+- Para informar de un fallo de seguridad, consulta [SECURITY.md](SECURITY.md).
 
 ## Límites
 
@@ -121,7 +126,7 @@ reloj.
   cortafuegos, porque el programa solo abre la red local.
 - La pantalla se envía como imágenes JPEG de las zonas que cambian: va bien para el escritorio,
   no para vídeo ni juegos. No se transmite el sonido.
-- El APK está firmado con la clave de pruebas de Android: es para uso personal, no para Play Store.
+- Ni el ejecutable de Windows ni la app están en tiendas: el sistema pedirá confirmación al instalar.
 
 ## Compilar
 
@@ -171,7 +176,10 @@ instancia aparte que solo acepta conexiones desde el propio PC.
 
 ## Licencias
 
-Repositorio público para consulta; todos los derechos reservados (no incluye licencia de uso, copia ni redistribución del código). La interfaz del PC usa
-[Slint](https://slint.dev), disponible bajo GPL-3.0 o su licencia libre de regalías: revisa sus
-condiciones antes de distribuir MandoPC. La app Android usa Jetpack Compose y OkHttp
-(Apache 2.0).
+Repositorio público para consulta; todos los derechos reservados (no incluye licencia de uso, copia
+ni redistribución del código). Las licencias de los componentes usados están en
+[LICENCIAS-DE-TERCEROS.txt](LICENCIAS-DE-TERCEROS.txt).
+
+La ventana del PC está hecha con [Slint](https://slint.dev), bajo su licencia libre de regalías:
+
+[![Hecho con Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png)](https://slint.dev)

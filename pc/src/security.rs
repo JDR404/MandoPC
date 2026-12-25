@@ -143,8 +143,16 @@ pub struct Devices {
 impl Devices {
     pub fn load(folder: &Path) -> Self {
         let path = folder.join("devices.json");
-        let list =
-            std::fs::read(&path).ok().and_then(|data| serde_json::from_slice(&data).ok()).unwrap_or_default();
+        let list = std::fs::read(&path).map_or_else(
+            |_| Vec::new(),
+            |data| {
+                serde_json::from_slice(&data).unwrap_or_else(|_| {
+                    // Archivo dañado: se aparta en vez de sobrescribirlo.
+                    let _ = std::fs::rename(&path, path.with_extension("dañado.json"));
+                    Vec::new()
+                })
+            },
+        );
         Devices { path, list: Mutex::new(list) }
     }
 
@@ -213,6 +221,20 @@ mod tests {
         for bad in ["8.8.8.8", "181.50.1.1", "100.128.0.1", "2001:4860::1", "::ffff:8.8.8.8"] {
             assert!(!is_local_address(bad.parse().unwrap()), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_damaged_list_is_kept_aside() {
+        let unique = crypto::hex(&crypto::random::<8>());
+        let folder = std::env::temp_dir().join(format!("mandopc-lista-{unique}"));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("devices.json"), b"{roto").unwrap();
+        let devices = Devices::load(&folder);
+        assert!(devices.list().is_empty());
+        devices.add("Pixel").unwrap();
+        assert_eq!(std::fs::read(folder.join("devices.dañado.json")).unwrap(), b"{roto");
+        assert_eq!(Devices::load(&folder).list().len(), 1);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

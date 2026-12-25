@@ -52,6 +52,9 @@ El móvil no guarda nada si la prueba `server` no coincide. El código usa
 | `screen` | `view`: `{monitor,width,quality,fps}`, o `null` para detener |
 | `ack` | Confirma un fotograma pintado |
 
+El móvil tiene 8 segundos para identificarse. Hay un máximo de 4 conexiones sin identificar por
+dirección y 32 en total: al pasarse se corta la más antigua. Cada móvil tiene una sola sesión.
+
 Si el PC no recibe nada (ni latidos) durante 25 segundos, cierra la conexión.
 
 ## Avisos (PC → móvil)
@@ -60,6 +63,7 @@ Si el PC no recibe nada (ni latidos) durante 25 segundos, cierra la conexión.
 |---|---|
 | `cursor` | `x`, `y` de 0 a 1, `visible` |
 | `notice` | `msg` |
+| `monitors` | `monitors`: lista nueva, si cambia con la sesión abierta |
 
 ## Fotogramas (binario, PC → móvil)
 

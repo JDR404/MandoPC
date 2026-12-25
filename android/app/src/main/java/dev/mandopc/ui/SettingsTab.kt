@@ -32,18 +32,18 @@ import androidx.compose.ui.unit.sp
 import dev.mandopc.MandoViewModel
 
 @Composable
-fun SettingsTab(model: MandoViewModel, horizontal: Boolean) {
+fun SettingsTab(model: MandoViewModel, horizontal: Boolean, canLock: () -> Boolean) {
     val gap = Arrangement.spacedBy(10.dp)
     val scroll = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
     if (horizontal) {
         Row(scroll, gap) {
             Column(Modifier.weight(1f), gap) { MouseSection(model) }
-            Column(Modifier.weight(1f), gap) { OtherSections(model) }
+            Column(Modifier.weight(1f), gap) { OtherSections(model, canLock) }
         }
     } else {
         Column(scroll, gap) {
             MouseSection(model)
-            OtherSections(model)
+            OtherSections(model, canLock)
         }
     }
 }
@@ -74,9 +74,10 @@ private fun MouseSection(model: MandoViewModel) {
 }
 
 @Composable
-private fun OtherSections(model: MandoViewModel) {
+private fun OtherSections(model: MandoViewModel, canLock: () -> Boolean) {
     val settings = model.settings
     var sure by remember { mutableStateOf(false) }
+    var unsafe by remember { mutableStateOf(false) }
     Section("Pantalla y respuesta") {
         Label("Calidad de imagen")
         Choice(listOf("Fluida", "Normal", "Nítida"), settings.quality) {
@@ -92,6 +93,11 @@ private fun OtherSections(model: MandoViewModel) {
         Toggle("Conectar al abrir la app", settings.autoConnect) {
             model.update(model.settings.copy(autoConnect = it))
         }
+        Toggle("Pedir huella o PIN al abrir", settings.requireUnlock) {
+            unsafe = it && !canLock()
+            if (!unsafe) model.update(model.settings.copy(requireUnlock = it))
+        }
+        if (unsafe) Label("Activa antes un bloqueo de pantalla en los ajustes del teléfono.")
         Key(if (sure) "¿Seguro? Toca otra vez" else "Olvidar este PC", Modifier.fillMaxWidth().height(52.dp),
             color = if (sure) Palette.danger else Palette.key,
             ink = if (sure) Palette.background else Palette.danger) {

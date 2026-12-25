@@ -51,7 +51,7 @@ import dev.mandopc.Stage
 import dev.mandopc.Tab
 
 @Composable
-fun MandoApp(model: MandoViewModel) {
+fun MandoApp(model: MandoViewModel, canLock: () -> Boolean, askUnlock: () -> Unit) {
     val scheme = darkColorScheme(
         primary = Palette.accent, onPrimary = Palette.background, background = Palette.background,
         surface = Palette.panel, onSurface = Palette.text, onBackground = Palette.text,
@@ -73,10 +73,29 @@ fun MandoApp(model: MandoViewModel) {
             }
             Surface(Modifier.fillMaxSize(), color = Palette.background, contentColor = Palette.text) {
                 Box(Modifier.fillMaxSize().safeDrawingPadding()) {
-                    if (model.stage == Stage.CONNECTED) Console(model) else ConnectScreen(model)
+                    when {
+                        model.locked -> LockScreen(askUnlock)
+                        model.stage == Stage.CONNECTED -> Console(model, canLock)
+                        else -> ConnectScreen(model)
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun LockScreen(askUnlock: () -> Unit) {
+    LaunchedEffect(Unit) { askUnlock() }
+    Column(
+        Modifier.fillMaxSize().padding(24.dp),
+        Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
+        Alignment.CenterHorizontally,
+    ) {
+        Text("MandoPC", fontSize = 30.sp, fontWeight = FontWeight.Bold)
+        Text("Bloqueado: confirma que eres tú", color = Palette.muted)
+        Key("Desbloquear", Modifier.width(220.dp).height(56.dp), color = Palette.accent,
+            ink = Palette.background, onClick = askUnlock)
     }
 }
 
@@ -90,7 +109,7 @@ private val TABS = listOf(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Console(model: MandoViewModel) {
+private fun Console(model: MandoViewModel, canLock: () -> Boolean) {
     val horizontal = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     BackHandler(model.tab != Tab.MOUSE) { model.select(Tab.MOUSE) }
     // Con el teclado abierto se oculta la fila del nombre para que quepan todas las teclas.
@@ -119,7 +138,7 @@ private fun Console(model: MandoViewModel) {
                 Tab.SCREEN -> ScreenTab(model, horizontal)
                 Tab.KEYS -> KeysTab(model, horizontal, typing)
                 Tab.CONTROL -> ControlTab(model, horizontal)
-                Tab.SETTINGS -> SettingsTab(model, horizontal)
+                Tab.SETTINGS -> SettingsTab(model, horizontal, canLock)
             }
         }
     }

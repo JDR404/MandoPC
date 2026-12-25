@@ -12,8 +12,8 @@ android {
         applicationId = "dev.mandopc"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "2.2.0"
+        versionCode = 5
+        versionName = "2.3.0"
     }
 
     buildTypes {
@@ -21,7 +21,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
-            // Firma de pruebas (uso personal). Para publicar hace falta una clave propia.
+            // Firma de pruebas; scripts/compilar-android.ps1 firma despues con la clave propia.
             signingConfig = signingConfigs.getByName("debug")
         }
     }

@@ -1,7 +1,7 @@
 //! Servidor: WebSocket cifrado (control y pantalla) y descubrimiento por UDP.
 
 use std::collections::HashMap;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -12,7 +12,7 @@ use futures_util::{SinkExt, StreamExt};
 use mandopc_core::crypto;
 use mandopc_core::proto::*;
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
-use tokio::sync::{mpsc, Semaphore};
+use tokio::sync::{mpsc, Notify};
 use tokio::time::timeout;
 use tokio_rustls::rustls::crypto::ring;
 use tokio_rustls::rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
@@ -26,10 +26,16 @@ use crate::capture::{Monitor, Screens};
 use crate::input::Input;
 use crate::security::{is_local_address, Devices, Identity, Pairing};
 
-const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
+/// Tiempo total para cifrar, saludar e identificarse.
+const AUTH_TIMEOUT: Duration = Duration::from_secs(8);
 /// El movil envia algo al menos cada pocos segundos; sin nada, la conexion esta muerta.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(25);
-const MAX_CONNECTIONS: usize = 16;
+/// Conexiones sin identificar, en total y por direccion. Al pasarse se corta la mas antigua:
+/// quien ocupe huecos sin identificarse no puede dejar fuera al movil de verdad.
+const MAX_WAITING: usize = 32;
+const MAX_WAITING_PER_ADDRESS: usize = 4;
+/// Cada cuanto se comprueba si cambiaron los monitores.
+const MONITOR_CHECK: Duration = Duration::from_secs(1);
 const MAX_MESSAGE: usize = 64 * 1024;
 
 pub struct Server {
@@ -40,10 +46,14 @@ pub struct Server {
     input: Arc<dyn Input>,
     screens: Arc<dyn Screens>,
     port: AtomicU32,
-    /// Conexiones abiertas: numero -> (id del movil, aviso para cortarla).
-    sessions: Mutex<HashMap<u64, (String, mpsc::Sender<Outgoing>)>>,
+    /// Conexiones identificadas: numero -> (id del movil, aviso para cortarla).
+    sessions: Mutex<HashMap<u64, (String, Arc<Notify>)>>,
+    /// Conexiones que aun no se identifican, de la mas antigua a la mas nueva.
+    waiting: Mutex<Vec<(u64, IpAddr, Arc<Notify>)>>,
     next_session: AtomicU64,
 }
+
+type Socket = tokio_tungstenite::WebSocketStream<tokio_rustls::server::TlsStream<TcpStream>>;
 
 enum Outgoing {
     Message(Message),
@@ -76,6 +86,7 @@ impl Server {
             screens,
             port: AtomicU32::new(0),
             sessions: Mutex::new(HashMap::new()),
+            waiting: Mutex::new(Vec::new()),
             next_session: AtomicU64::new(1),
         }))
     }
@@ -90,18 +101,45 @@ impl Server {
 
     /// Quita un movil y corta su conexion.
     pub fn revoke(&self, id: &str) -> Result<()> {
-        self.devices.remove(id)?;
-        for (device, sender) in locked(&self.sessions).values() {
+        let removed = self.devices.remove(id);
+        self.disconnect(id);
+        removed
+    }
+
+    fn disconnect(&self, id: &str) {
+        for (device, cut) in locked(&self.sessions).values() {
             if device == id {
-                let _ = sender.try_send(Outgoing::Close);
+                cut.notify_one();
             }
         }
-        Ok(())
+    }
+
+    /// Anota una conexion sin identificar y corta la que sobre.
+    fn admit(&self, number: u64, address: IpAddr) -> Arc<Notify> {
+        let cut = Arc::new(Notify::new());
+        let mut waiting = locked(&self.waiting);
+        waiting.push((number, address, cut.clone()));
+        let same = waiting.iter().filter(|(_, ip, _)| *ip == address).count();
+        let extra = if same > MAX_WAITING_PER_ADDRESS {
+            waiting.iter().position(|(_, ip, _)| *ip == address)
+        } else {
+            (waiting.len() > MAX_WAITING).then_some(0)
+        };
+        if let Some(index) = extra {
+            waiting.remove(index).2.notify_one();
+        }
+        cut
+    }
+
+    fn identified(&self, number: u64) {
+        locked(&self.waiting).retain(|(n, _, _)| *n != number);
     }
 
     /// Abre los puertos y atiende en segundo plano. Devuelve el puerto TCP usado.
     pub async fn start(self: &Arc<Self>, host: Ipv4Addr, port: u16, discovery_port: u16) -> Result<u16> {
-        let config = ServerConfig::builder_with_provider(Arc::new(ring::default_provider()))
+        #[allow(deprecated)] // ring: suficiente aqui y mucho mas facil de compilar que aws-lc.
+        let provider = Arc::new(ring::default_provider());
+        let config = ServerConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()?
             .with_no_client_auth()
             .with_single_cert(
@@ -121,7 +159,6 @@ impl Server {
         }
 
         let server = self.clone();
-        let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
         tokio::spawn(async move {
             loop {
                 let Ok((stream, address)) = listener.accept().await else {
@@ -131,12 +168,21 @@ impl Server {
                 if !is_local_address(address.ip()) {
                     continue;
                 }
-                let Ok(slot) = slots.clone().try_acquire_owned() else { continue };
+                let number = server.next_session.fetch_add(1, Ordering::Relaxed);
+                let cut = server.admit(number, address.ip());
                 let (server, acceptor) = (server.clone(), acceptor.clone());
                 tokio::spawn(async move {
                     // Una conexion que falla no afecta a las demas.
-                    let _ = server.connection(stream, address, acceptor).await;
-                    drop(slot);
+                    let entered = tokio::select! {
+                        _ = cut.notified() => None,
+                        entered = timeout(AUTH_TIMEOUT, server.authenticate(stream, acceptor)) => {
+                            entered.ok().and_then(Result::ok).flatten()
+                        }
+                    };
+                    server.identified(number);
+                    if let Some((socket, device)) = entered {
+                        let _ = server.session(number, socket, device).await;
+                    }
                 });
             }
         });
@@ -166,14 +212,15 @@ impl Server {
         }
     }
 
-    async fn connection(
-        self: Arc<Self>,
+    /// Devuelve la conexion y el movil, o `None` si no supo identificarse. Quien llama limita
+    /// el tiempo total.
+    async fn authenticate(
+        &self,
         stream: TcpStream,
-        _address: SocketAddr,
         acceptor: TlsAcceptor,
-    ) -> Result<()> {
+    ) -> Result<Option<(Socket, String)>> {
         stream.set_nodelay(true)?;
-        let tls = timeout(AUTH_TIMEOUT, acceptor.accept(stream)).await??;
+        let tls = acceptor.accept(stream).await?;
         let mut limits = WebSocketConfig::default();
         limits.max_message_size = Some(MAX_MESSAGE);
         limits.max_frame_size = Some(MAX_MESSAGE);
@@ -187,27 +234,27 @@ impl Server {
             }
             Ok(response)
         };
-        let socket =
-            timeout(AUTH_TIMEOUT, tokio_tungstenite::accept_hdr_async_with_config(tls, check, Some(limits)))
-                .await??;
-        let (mut sink, mut source) = socket.split();
+        let mut socket = tokio_tungstenite::accept_hdr_async_with_config(tls, check, Some(limits)).await?;
 
-        // Autenticacion: hasta aqui no se acepta ninguna orden.
+        // Hasta identificarse no se acepta ninguna orden.
         let nonce = crypto::hex(&crypto::random::<16>());
-        sink.send(json(&ServerMsg::Hello {
-            name: self.name.clone(),
-            nonce: nonce.clone(),
-            version: env!("CARGO_PKG_VERSION").into(),
-        }))
-        .await?;
-        let first = timeout(AUTH_TIMEOUT, source.next()).await?.context("sin saludo")??;
+        socket
+            .send(json(&ServerMsg::Hello {
+                name: self.name.clone(),
+                nonce: nonce.clone(),
+                version: env!("CARGO_PKG_VERSION").into(),
+            }))
+            .await?;
+        let first = socket.next().await.context("sin saludo")??;
         let Message::Text(first) = first else { bail!("saludo no valido") };
         let device = match serde_json::from_str(&first)? {
             ClientMsg::Pair { device, nonce: client_nonce, proof } => {
                 match self.pairing.verify(&nonce, &client_nonce, &proof) {
                     Some(answer) => {
                         let (id, token) = self.devices.add(&device)?;
-                        sink.send(json(&ServerMsg::Paired { id: id.clone(), token, proof: answer })).await?;
+                        socket
+                            .send(json(&ServerMsg::Paired { id: id.clone(), token, proof: answer }))
+                            .await?;
                         Some(id)
                     }
                     None => None,
@@ -223,22 +270,21 @@ impl Server {
             }
             _ => bail!("orden sin autenticar"),
         };
-        let device = match device {
-            Ok(id) => id,
+        match device {
+            Ok(id) => Ok(Some((socket, id))),
             Err(code) => {
                 tokio::time::sleep(Duration::from_millis(800)).await;
-                sink.send(json(&ServerMsg::Error { code: code.into() })).await?;
-                sink.close().await?;
-                return Ok(());
+                socket.send(json(&ServerMsg::Error { code: code.into() })).await?;
+                socket.close(None).await?;
+                Ok(None)
             }
-        };
+        }
+    }
 
+    async fn session(self: Arc<Self>, number: u64, socket: Socket, device: String) -> Result<()> {
+        let (mut sink, mut source) = socket.split();
         let monitors = self.screens.monitors();
-        sink.send(json(&ServerMsg::Ready {
-            name: self.name.clone(),
-            monitors: monitors.iter().map(|m| MonitorInfo { w: m.width, h: m.height }).collect(),
-        }))
-        .await?;
+        sink.send(json(&ServerMsg::Ready { name: self.name.clone(), monitors: describe(&monitors) })).await?;
 
         let (sender, mut queue) = mpsc::channel::<Outgoing>(8);
         let writer = tokio::spawn(async move {
@@ -251,13 +297,17 @@ impl Server {
             let _ = timeout(Duration::from_secs(2), sink.close()).await;
         });
 
-        let number = self.next_session.fetch_add(1, Ordering::Relaxed);
-        locked(&self.sessions).insert(number, (device.clone(), sender.clone()));
+        // Una sola conexion por movil: la nueva reemplaza a la que hubiera quedado colgada.
+        self.disconnect(&device);
+        let cut = Arc::new(Notify::new());
+        locked(&self.sessions).insert(number, (device.clone(), cut.clone()));
         let mut session = Session::new(self.clone(), monitors, sender.clone());
         let mut writer = writer;
         loop {
             let message = tokio::select! {
-                // Termina el escritor: conexion rota o movil revocado.
+                // Movil revocado o reemplazado por una conexion nueva.
+                _ = cut.notified() => break,
+                // Termina el escritor: conexion rota.
                 _ = &mut writer => break,
                 message = timeout(IDLE_TIMEOUT, source.next()) => message,
             };
@@ -293,10 +343,38 @@ struct StreamState {
     stop: AtomicBool,
 }
 
+fn describe(monitors: &[Monitor]) -> Vec<MonitorInfo> {
+    monitors.iter().map(|m| MonitorInfo { w: m.width, h: m.height }).collect()
+}
+
+/// Monitores de la sesion, que pueden cambiar mientras el movil esta conectado.
+struct Layout {
+    screens: Arc<dyn Screens>,
+    state: Mutex<(Vec<Monitor>, Instant)>,
+}
+
+impl Layout {
+    /// Lista actual y, si acaba de cambiar, el aviso para el movil.
+    fn current(&self) -> (Vec<Monitor>, Option<ServerMsg>) {
+        let mut state = locked(&self.state);
+        let mut notice = None;
+        if state.1.elapsed() >= MONITOR_CHECK {
+            state.1 = Instant::now();
+            let now = self.screens.monitors();
+            // Sin ninguno (pantallas apagandose) se conserva la lista anterior.
+            if !now.is_empty() && now != state.0 {
+                notice = Some(ServerMsg::Monitors { monitors: describe(&now) });
+                state.0 = now;
+            }
+        }
+        (state.0.clone(), notice)
+    }
+}
+
 /// Estado de un movil ya autenticado.
 struct Session {
     server: Arc<Server>,
-    monitors: Vec<Monitor>,
+    layout: Arc<Layout>,
     sender: mpsc::Sender<Outgoing>,
     held: Vec<Button>,
     movement: (f32, f32),
@@ -322,9 +400,11 @@ fn monitor_point(monitor: Monitor, x: f32, y: f32) -> (i32, i32) {
 
 impl Session {
     fn new(server: Arc<Server>, monitors: Vec<Monitor>, sender: mpsc::Sender<Outgoing>) -> Self {
+        let layout =
+            Layout { screens: server.screens.clone(), state: Mutex::new((monitors, Instant::now())) };
         Session {
             server,
-            monitors,
+            layout: Arc::new(layout),
             sender,
             held: Vec::new(),
             movement: (0.0, 0.0),
@@ -349,7 +429,11 @@ impl Session {
                 }
             }
             ClientMsg::Point { m, x, y } => {
-                if let Some(&monitor) = self.monitors.get(m as usize) {
+                let (monitors, notice) = self.layout.current();
+                if let Some(notice) = notice {
+                    let _ = self.sender.try_send(Outgoing::Message(json(&notice)));
+                }
+                if let Some(&monitor) = monitors.get(m as usize) {
                     if x.is_finite() && y.is_finite() {
                         let (px, py) = monitor_point(monitor, x, y);
                         input.move_to(px, py);
@@ -397,11 +481,12 @@ impl Session {
     }
 
     fn screen(&mut self, view: Option<View>) {
-        let Some(view) = view.filter(|_| !self.monitors.is_empty()) else {
+        let monitors = self.layout.current().0.len();
+        let Some(view) = view.filter(|_| monitors > 0) else {
             self.stop_stream();
             return;
         };
-        let view = view.clamped(self.monitors.len());
+        let view = view.clamped(monitors);
         if let Some(stream) = &self.stream {
             *locked(&stream.view) = Some(view);
             return;
@@ -410,7 +495,7 @@ impl Session {
         *locked(&stream.view) = Some(view);
         self.stream = Some(stream.clone());
         let (screens, input) = (self.server.screens.clone(), self.server.input.clone());
-        let (monitors, sender) = (self.monitors.clone(), self.sender.clone());
+        let (layout, sender) = (self.layout.clone(), self.sender.clone());
         // La captura usa objetos graficos que deben quedarse en su propio hilo.
         std::thread::spawn(move || {
             let mut capture = screens.capture();
@@ -419,7 +504,14 @@ impl Session {
             while !stream.stop.load(Ordering::Relaxed) && !sender.is_closed() {
                 let started = Instant::now();
                 let Some(view) = *locked(&stream.view) else { break };
-                let monitor = monitors[view.monitor as usize];
+                let (monitors, notice) = layout.current();
+                if let Some(notice) = notice {
+                    if sender.blocking_send(Outgoing::Message(json(&notice))).is_err() {
+                        break;
+                    }
+                }
+                // Si se desconecto el monitor que se veia, se pasa al principal.
+                let Some(&monitor) = monitors.get(view.monitor as usize).or(monitors.first()) else { break };
                 let (x, y) = input.cursor();
                 let position = (x - monitor.left, y - monitor.top, view.monitor);
                 if cursor != Some(position) {

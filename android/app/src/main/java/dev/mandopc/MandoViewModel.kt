@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -42,6 +43,8 @@ enum class Tab { MOUSE, SCREEN, KEYS, CONTROL, SETTINGS }
 enum class DragMode { PAN, DRAG, WHEEL }
 
 private const val RETRIES = 5
+/** Fuera de la app mas de esto, se vuelve a pedir la huella. */
+private const val RELOCK_MILLIS = 30_000L
 private val QUALITIES = listOf(Triple(960, 45, 30), Triple(1280, 62, 30), Triple(1920, 76, 30))
 
 class MandoViewModel(application: Application) : AndroidViewModel(application) {
@@ -95,9 +98,32 @@ class MandoViewModel(application: Application) : AndroidViewModel(application) {
     private var visible = true
     /** El usuario quiere estar conectado (no pulso desconectar). */
     private var wanted = false
+    private var hiddenAt = 0L
+
+    /** Falta la huella o el PIN: no se conecta ni se muestra nada del PC. */
+    var locked by mutableStateOf(settings.requireUnlock)
+        private set
 
     init {
+        if (!locked) begin()
+    }
+
+    private fun begin() {
         if (settings.autoConnect && settings.credentials != null) connectSaved() else search()
+    }
+
+    fun unlock() {
+        if (!locked) return
+        locked = false
+        if (wanted) connectSaved() else begin()
+    }
+
+    private fun lock() {
+        locked = true
+        drop()
+        stage = Stage.DISCONNECTED
+        screen = null
+        message = ""
     }
 
     fun update(change: Settings) {
@@ -107,7 +133,11 @@ class MandoViewModel(application: Application) : AndroidViewModel(application) {
         if (quality) updateStream()
     }
 
-    fun search() {
+    /**
+     * [follow]: se perdio el PC; si aparece en otra direccion se conecta alli, una sola vez para
+     * que respuestas falsas en la red no provoquen intentos sin fin.
+     */
+    fun search(follow: Boolean = false) {
         if (searching) return
         searching = true
         viewModelScope.launch {
@@ -117,7 +147,14 @@ class MandoViewModel(application: Application) : AndroidViewModel(application) {
             if (address.isBlank() && found.size == 1) address = found[0].address
             // Si el router cambio la IP del PC guardado se actualiza: la huella lo identifica.
             val fingerprint = settings.credentials?.fingerprint
-            found.firstOrNull { it.fingerprint == fingerprint }?.let { update(settings.copy(address = it.address)) }
+            val moved = found.firstOrNull { it.fingerprint == fingerprint && it.address != settings.address }
+            if (moved != null) {
+                update(settings.copy(address = moved.address))
+                if (follow && wanted && !locked && stage == Stage.DISCONNECTED) {
+                    connectSaved()
+                    followed = true
+                }
+            }
         }
     }
 
@@ -156,8 +193,12 @@ class MandoViewModel(application: Application) : AndroidViewModel(application) {
         wifi.set(false)
     }
 
+    /** Ya se siguio al PC a otra direccion en este intento. */
+    private var followed = false
+
     private fun start(target: String, login: Login) {
         drop()
+        followed = false
         wanted = true
         attempts = 0
         message = "Conectando con $target…"
@@ -221,6 +262,17 @@ class MandoViewModel(application: Application) : AndroidViewModel(application) {
             cursor = if (visible) Offset(x, y) else null
         }
 
+        override fun onMonitors(count: Int) = ui {
+            monitors = count.coerceAtLeast(1)
+            if (monitor >= monitors) {
+                monitor = 0
+                screen = null
+                picture++
+                resetZoom()
+                updateStream()
+            }
+        }
+
         override fun onNotice(message: String) = ui { this@MandoViewModel.message = message }
 
         override fun onEnd(failure: Failure, wasReady: Boolean) = ui {
@@ -238,13 +290,15 @@ class MandoViewModel(application: Application) : AndroidViewModel(application) {
                     open(settings.address, Login.Saved(credentials!!))
                 }
             } else {
-                if (failure == Failure.REVOKED || failure == Failure.OTHER_CERTIFICATE) {
+                // Con otro certificado NO se borra la vinculacion: puede ser otro equipo que ahora
+                // usa esa direccion, por ejemplo en otra red.
+                if (failure == Failure.REVOKED) {
                     update(settings.copy(credentials = null))
                     wanted = false
                 }
                 stage = Stage.DISCONNECTED
                 message = failure.message
-                search()
+                search(follow = !followed && credentials != null)
             }
         }
     }
@@ -253,6 +307,15 @@ class MandoViewModel(application: Application) : AndroidViewModel(application) {
     fun setVisible(now: Boolean) {
         if (visible == now) return
         visible = now
+        if (!now) {
+            hiddenAt = SystemClock.elapsedRealtime()
+        } else if (settings.requireUnlock && !locked &&
+            SystemClock.elapsedRealtime() - hiddenAt > RELOCK_MILLIS
+        ) {
+            lock()
+            return
+        }
+        if (locked) return
         wifi.set(now && stage == Stage.CONNECTED)
         // Si la conexion se perdio con la pantalla apagada, se recupera al volver.
         if (now && wanted && stage == Stage.DISCONNECTED) connectSaved() else updateStream()
