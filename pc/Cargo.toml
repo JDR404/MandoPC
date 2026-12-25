@@ -13,17 +13,17 @@ serde_json.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
 tokio-tungstenite.workspace = true
-rcgen = "0.13"
-jpeg-encoder = { version = "0.6", features = ["simd"] }
-fast_image_resize = "5"
+rcgen = "0.14"
+jpeg-encoder = { version = "0.7", features = ["simd"] }
+fast_image_resize = "6"
 # unstable-winit-030: arrastrar la ventana sin marco y redondear sus esquinas.
 slint = { workspace = true, features = ["backend-winit", "renderer-software", "unstable-winit-030", "accessibility"] }
 arboard = { version = "3", default-features = false }
-tray-icon = { version = "0.21", default-features = false }
-winreg = "0.55"
+tray-icon = { version = "0.28", default-features = false }
+winreg = "0.56"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",
@@ -49,4 +49,4 @@ winresource = "0.1"
 
 [dev-dependencies]
 # Solo para el ejemplo que dibuja la ventana en memoria.
-png = "0.17"
+png = "0.18"
