@@ -3,6 +3,14 @@
 El proyecto nació el 28 de noviembre de 2026. Las versiones anteriores a la 2.1.0 se
 desarrollaron antes de crear el repositorio: se describen aquí, pero no tienen commits propios.
 
+## 2.3.1 — 2026-12-25
+
+Solo cambia la app de Android; el programa de PC sigue siendo el 2.3.0.
+
+- **Teclas en horizontal:** el teclado del móvil ya no tapa el campo de texto ni los botones. Se
+  abre al tocar el campo.
+- **Control en horizontal:** caben todos los botones, también «Cancelar apagado o reinicio».
+
 ## 2.3.0 — 2026-12-25
 
 Versión de seguridad y correcciones: se recomienda actualizar el PC y el móvil.

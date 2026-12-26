@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.mandopc.MandoViewModel
@@ -55,7 +56,7 @@ fun ControlTab(model: MandoViewModel, horizontal: Boolean) {
         Row(Modifier.fillMaxSize(), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
             Ring(model, Modifier.fillMaxHeight().aspectRatio(1f, matchHeightConstraintsFirst = true))
             Column(Modifier.width(440.dp).verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
-                Buttons(model) { confirm = it }
+                Buttons(model, short = true) { confirm = it }
             }
         }
     } else {
@@ -65,7 +66,7 @@ fun ControlTab(model: MandoViewModel, horizontal: Boolean) {
             Alignment.CenterHorizontally,
         ) {
             Ring(model, Modifier.widthIn(max = 320.dp).fillMaxWidth().aspectRatio(1f))
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { Buttons(model) { confirm = it } }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { Buttons(model, short = false) { confirm = it } }
         }
     }
     confirm?.let { action ->
@@ -117,26 +118,28 @@ private fun Ring(model: MandoViewModel, modifier: Modifier) {
 }
 
 @Composable
-private fun Buttons(model: MandoViewModel, ask: (Power) -> Unit) {
+private fun Buttons(model: MandoViewModel, short: Boolean, ask: (Power) -> Unit) {
+    // En horizontal deben caber todos, sobre todo el de cancelar.
+    val height = if (short) 44.dp else 52.dp
     val gap = Arrangement.spacedBy(8.dp)
     val shape = RoundedCornerShape(14.dp)
     Row(Modifier.fillMaxWidth(), gap) {
-        val cell = Modifier.weight(1f).height(52.dp)
+        val cell = Modifier.weight(1f).height(height)
         // Las flechas avanzan y retroceden en la mayoria de reproductores.
         Key("◀ Atrás", cell, shape = shape) { model.shortcut("left", 0) }
         Key("Silencio", cell, shape = shape) { model.media(Media.MUTE) }
         Key("Adelante ▶", cell, shape = shape) { model.shortcut("right", 0) }
     }
-    Key("Pantalla completa", Modifier.fillMaxWidth().height(52.dp), shape = shape) { model.shortcut("f", 0) }
+    Key("Pantalla completa", Modifier.fillMaxWidth().height(height), shape = shape) { model.shortcut("f", 0) }
     Row(Modifier.fillMaxWidth(), gap) {
-        val cell = Modifier.weight(1f).height(56.dp)
+        val cell = Modifier.weight(1f).height(if (short) 46.dp else 56.dp)
         Key("Bloquear", cell, color = Palette.panel, shape = shape) { model.power(Power.LOCK) }
         Key("Suspender", cell, color = Palette.panel, shape = shape) { ask(Power.SLEEP) }
         Key("Reiniciar", cell, color = Palette.panel, ink = Palette.danger, shape = shape) { ask(Power.RESTART) }
     }
-    ShutdownButton(model) { ask(Power.SHUTDOWN) }
+    ShutdownButton(model, if (short) 52.dp else 64.dp) { ask(Power.SHUTDOWN) }
     // Siempre disponible: el apagado puede haberse pedido antes de reconectar.
-    Key("Cancelar apagado o reinicio", Modifier.fillMaxWidth().height(52.dp), shape = shape) {
+    Key("Cancelar apagado o reinicio", Modifier.fillMaxWidth().height(height), shape = shape) {
         model.power(Power.CANCEL)
     }
 }
@@ -145,7 +148,7 @@ private fun Buttons(model: MandoViewModel, ask: (Power) -> Unit) {
  * Hay que mantenerlo pulsado y despues confirmar; con el apagado en marcha, un toque lo cancela.
  */
 @Composable
-private fun ShutdownButton(model: MandoViewModel, ask: () -> Unit) {
+private fun ShutdownButton(model: MandoViewModel, height: Dp, ask: () -> Unit) {
     var holding by remember { mutableStateOf(false) }
     val pending by rememberUpdatedState(model.pendingPower)
     val haptic by rememberUpdatedState(rememberHaptic())
@@ -160,7 +163,7 @@ private fun ShutdownButton(model: MandoViewModel, ask: () -> Unit) {
     Box(
         Modifier
             .fillMaxWidth()
-            .height(64.dp)
+            .height(height)
             .clip(RoundedCornerShape(32.dp))
             .background(if (active) Palette.danger else Palette.key)
             .pointerInput(Unit) {

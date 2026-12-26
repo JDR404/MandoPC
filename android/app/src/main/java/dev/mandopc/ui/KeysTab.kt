@@ -46,7 +46,8 @@ fun KeysTab(model: MandoViewModel, horizontal: Boolean, compact: Boolean) {
     val gap = if (compact) 6.dp else 10.dp
     var field by remember { mutableStateOf(empty()) }
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    // En horizontal el teclado taparia los botones: se abre al tocar el campo.
+    LaunchedEffect(Unit) { if (!horizontal) focus.requestFocus() }
 
     fun change(next: TextFieldValue) {
         if (next.text == field.text) {
@@ -73,6 +74,7 @@ fun KeysTab(model: MandoViewModel, horizontal: Boolean, compact: Boolean) {
                 field = empty()
             }),
         )
+        if (horizontal && compact) return@Column
         if (horizontal) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Bottom) {
                 Shortcuts(model, Modifier.weight(1f), height)

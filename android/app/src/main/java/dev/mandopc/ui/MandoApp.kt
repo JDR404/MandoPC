@@ -118,7 +118,9 @@ private fun Console(model: MandoViewModel, canLock: () -> Boolean) {
         Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if (horizontal) {
+        if (horizontal && typing) {
+            // En horizontal el teclado deja sitio solo para el campo de texto.
+        } else if (horizontal) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 PcName(model.settings.name, Modifier.width(150.dp))
                 Navigation(model, horizontal = true, Modifier.weight(1f))

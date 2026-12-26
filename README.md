@@ -8,7 +8,7 @@ red.
   al reloj.
 - **App Android:** Kotlin y Jetpack Compose. Un APK de unos 1,2 MB.
 
-Versión actual: **2.3.0** · [Historial de cambios](CHANGELOG.md) · [Protocolo](docs/PROTOCOLO.md)
+Versión actual: **PC 2.3.0 · Android 2.3.1** · [Historial de cambios](CHANGELOG.md) · [Protocolo](docs/PROTOCOLO.md)
 
 ## Cómo se ve
 
